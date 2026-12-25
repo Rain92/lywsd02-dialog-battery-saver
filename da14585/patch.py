@@ -17,7 +17,8 @@ AREAS = {"a": (0x07FCE720, 0x07FCE92C), "b": (0x07FCD930, 0x07FCDAD4), "c": (0x0
 DEBUG_TEXT = b"\x1b["                      # each text area starts like this
 SLOT_AT = 0x07FC4614                       # the slot that a wireless update replaces
 TRIAL_AT = AREAS["f"][0]                   # variable "trial" in hooks.c
-VERSION_AT, VERSION = 0x07FC3F68, b"LL0014" # start of the manufacturer name (characteristic 2A29): which firmware is running
+VERSION_AT, VERSION = 0x07FC3F68, b"LL0015" # start of the manufacturer name (characteristic 2A29): which firmware is running
+NOTE_AT, NOTE = 0x07FCC704, 0x50415453          # a debug text of the stock firmware, there on_crash() leaves its note for starter.c
 
 
 def bl(at, to):
@@ -37,7 +38,7 @@ def hooks(slots, night, short, rare, ppm, summer):
         Path(ld).write_text("SECTIONS {\n" + "\n".join(f".{k} {lo:#x} : {{ {sections[k]} }}" for k, (lo, _) in AREAS.items())
                             + "\n/DISCARD/ : { *(.comment) *(.ARM.*) } }")
         subprocess.run(["arm-none-eabi-gcc", "-mcpu=cortex-m0", "-mthumb", "-Os", "-Wall", "-Wextra", "-Werror", "-ffreestanding",
-                        "-nostdlib", "-fno-jump-tables", f"-DADV_SLOTS={slots}", f"-DNIGHT_STEP_MIN={night}", f"-DRARE_CONNECT={int(rare)}", f"-DRTC_PPM_X10={round(ppm * 10)}", f"-DSUMMER_TIME={int(summer)}", *(["-DWHITE_FRAMES=40", "-DWHITE_WARM=40", "-DBLACK_FRAMES=40"] if short else []), "-Wa,--no-warn", "-Wl,-e,heartbeat",
+                        "-nostdlib", "-fno-jump-tables", f"-DADV_SLOTS={slots}", f"-DNIGHT_STEP_MIN={night}", f"-DRARE_CONNECT={int(rare)}", f"-DRTC_PPM_X10={round(ppm * 10)}", f"-DSUMMER_TIME={int(summer)}", f"-DNOTE_AT={NOTE_AT:#x}", f"-DNOTE={NOTE:#x}", *(["-DWHITE_FRAMES=40", "-DWHITE_WARM=40", "-DBLACK_FRAMES=40"] if short else []), "-Wa,--no-warn", "-Wl,-e,heartbeat",
                         "-Wl,--no-warn-rwx-segments", "-T", ld, "-o", elf, HERE / "hooks.c"], check=True)
         code = {}
         for k, (lo, hi) in AREAS.items():
@@ -51,14 +52,21 @@ def hooks(slots, night, short, rare, ppm, summer):
         return code, sym
 
 
-def starter(app, changes):
+def careful(app, sym):
+    """What starter.c does after a crash on trial: the pins as slowly as in the stock firmware, the flash memory stays awake"""
+    return [(at, bytes(app[at - BASE:at - BASE + 4])) for at in (0x07FC4C20, 0x07FC1C58)] + [(sym["flash_awake"], b"\0"), (VERSION_AT + 7, b"careful")]
+
+
+def starter(app, changes, sym, more=0):
     """Compile starter.c with the changes -> program for the free slot"""
-    data = b"".join(struct.pack("<I", at - BASE | len(new) << 18) + new for at, new in changes) + bytes(4)
+    array = lambda name, what: f"static const uint8_t {name}[] = {{{','.join(map(str, b''.join(struct.pack('<I', at - BASE | len(new) << 18) + new for at, new in what) + bytes(4)))}}};\n"
     with tempfile.TemporaryDirectory() as t:
-        Path(f"{t}/patches.h").write_text(f"#define STOCK_SIZE {len(app)}u\n#define STOCK_CRC {zlib.crc32(app):#x}u\n#define SLOT_AT {SLOT_AT:#x}\n#define TRIAL_AT {TRIAL_AT:#x}\n#define MARK_AT {VERSION_AT + 1:#x}\n"
-                                          f"static const uint8_t patches[] = {{{','.join(map(str, data))}}};\n")
+        Path(f"{t}/patches.h").write_text(f"#define STOCK_SIZE {len(app)}u\n#define STOCK_CRC {zlib.crc32(app):#x}u\n#define SLOT_AT {SLOT_AT:#x}\n#define TRIAL_AT {TRIAL_AT:#x}\n#define NAME_AT {VERSION_AT:#x}\n"
+                                          f"#define NOTE_AT {NOTE_AT:#x}\n#define NOTE {NOTE:#x}u\n#define NOTE_BEFORE {struct.unpack_from('<I', app, NOTE_AT - BASE)[0]:#x}u\n#define VERSION \"{VERSION.decode()}\"\n"
+                                          + f"static const uint8_t parts[] = {{{','.join(str(zlib.crc32(app[i:i + 4096]) & 255) for i in range(0, len(app), 4096))}}};\n"
+                                          + array("patches", changes) + array("careful", careful(app, sym)))
         Path(f"{t}/s.ld").write_text(f"SECTIONS {{ .boot {BASE:#x} : {{ KEEP(*(.vectors)) *(.boot) . = ALIGN(4); MAIN_LOAD = .; }}\n"
-                                     ".main 0x07FD6000 : AT(MAIN_LOAD) { MAIN_START = .; *(.main) *(.text .text.* .rodata .rodata.* .data .bss) . = ALIGN(4); MAIN_END = .; }\n"
+                                     ".main 0x07FD6000 : AT(MAIN_LOAD) { MAIN_START = .; *(.main) *(.text .text.* .rodata .rodata.* .data .bss) . = ALIGN(4); " f". += {more}; MAIN_END = .; }}\n"
                                      f"IMAGE_SIZE = MAIN_LOAD + SIZEOF(.main) - {BASE:#x};\n/DISCARD/ : {{ *(.comment) *(.ARM.*) }} }}")
         subprocess.run(["arm-none-eabi-gcc", "-mcpu=cortex-m0", "-mthumb", "-Os", "-Wall", "-Wextra", "-Werror", "-ffreestanding", "-nostdlib", "-fno-jump-tables", "-fno-tree-loop-distribute-patterns",
                         f"-I{t}", "-Wl,-e,reset", "-Wl,--no-warn-rwx-segments", "-T", f"{t}/s.ld", "-o", f"{t}/s.elf", HERE / "starter.c", "-lgcc"], check=True)
@@ -67,7 +75,8 @@ def starter(app, changes):
         code = Path(f"{t}/s.bin").read_bytes()
     symbols = {l.split()[2]: int(l.split()[0], 16) for l in nm.splitlines()}
     assert struct.unpack_from("<2I", code) == (0x07FD7B00, symbols["reset"] | 1), "the boot loader needs stack and entry point first"
-    assert 0 < (64 + len(code)) % 4096 <= 4096 - 16, "the marks need the last 16 bytes of the last sector"
+    if not 0 < (64 + len(code)) % 4096 <= 4096 - 16:     # the marks need the last 16 bytes of the last sector
+        assert not more; return starter(app, changes, sym, 32)
     return code, symbols
 
 
@@ -115,8 +124,13 @@ def build(app, adv=10.0, night=0, short=False, rare=False, ppm=0.0, summer=False
     call(0x07FC7970, 0x07FC091E, "on_time_set")
     call(0x07FC1C58, 0x07FC1C22, "on_flash_wake")
     call(0x07FC4C20, 0x07FCA488, "pads")
+    put(0x07FC0604, struct.pack("<I", 0x07FC0585), struct.pack("<I", sym["on_crash"] | 1))      # the watchdog
+    put(0x07FC0608, struct.pack("<I", 0x07FC056D), struct.pack("<I", sym["on_crash"] | 1))      # the program failed
 
     call(0x07FC8216, 0x07FCADD6, "display_gate")
+
+    # Display A1: wait until it is ready, but not without end
+    put(0x07FCC44A, bytes.fromhex("07210020") + bl(0x07FCC44E, 0x07FC144E), bl(0x07FCC44A, sym["a1_ready"]) + bytes.fromhex("10bd00bf"))
 
     # Display LN. All these places are only for this kind, the others go on with the code of the stock firmware
     call(0x07FCA8D6, 0x07FCB8C4, "display_on")                                    # before a normal update
@@ -165,9 +179,9 @@ def settings(o):
 if __name__ == "__main__":
     o = arguments().parse_args()
     app = stock(o.backup)
-    image, changes, _ = build(app, **settings(o))
+    image, changes, sym = build(app, **settings(o))
     if o.starter:
-        image, _ = starter(app, changes)
+        image, _ = starter(app, changes, sym)
         print(f"starter: {len(image)} bytes, {sum(len(n) for _, n in changes)} of them changes in {len(changes)} places")
     Path(o.out).parent.mkdir(parents=True, exist_ok=True)
     Path(o.out).write_bytes(image)

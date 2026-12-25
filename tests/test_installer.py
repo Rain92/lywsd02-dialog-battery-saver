@@ -97,10 +97,12 @@ MOCK = """(() => {
     async startNotifications() { status = this; await this.op('listen'); }
     async stopNotifications() { await this.op('deafen'); }
   }
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async t => { window.copied = t; } } });
   Object.defineProperty(navigator, 'bluetooth', { configurable: true, value: { getAvailability: async () => (await call('available')).value, requestDevice: async o => { const { id, name } = await call('choose', o.filters, o.optionalServices); device.id = id; return Object.assign(Object.create(device), { id, name, gatt: device.gatt }); } } });
 })();"""
 
 
+STARTING = Lock()                                                  # t.start keeps the program that it has started
 class World:
     """A clock with its flash memory that restarts like the real one; troubles: {what: ...}"""
     ATTRIBUTES = {update.MEM_DEV: 2, update.GPIO_MAP: 4, update.PATCH_LEN: 8, update.PATCH_DATA: 10}
@@ -110,10 +112,15 @@ class World:
     def running(self): return self.clock.peek(patch.VERSION_AT, 6)
 
     def restart(self):
-        mem = bytearray(self.clock.chip.mem); name = t.start(mem); self.starts.append(name)
-        image = {"stock": t.stock, "changed": t.full, "changed, on trial": t.running(2, True)}[name]
-        if self.troubles.pop("crash", None): name = t.start(mem); self.starts.append(name); image = t.stock
-        self.clock = t.Clock(image, mem)
+        """crashes: the new program stops there, one time after the other. power: it is gone for a moment after that. again: one more start. late: only at the end of the next connection"""
+        if self.troubles.pop("late", None): return
+        mem = bytearray(self.clock.chip.mem); w = self.troubles
+        with STARTING:
+            self.starts.append(t.start(mem))
+            for why, at, by in w.pop("crashes", ()): self.starts.append(t.start(mem, ram=t.crashed(t.start.image, why, at, by, int(time.time() + self.off) + time.localtime().tm_gmtoff - 5)))
+            for what in ("power", "again"):
+                if w.pop(what, None): self.starts.append(t.start(mem))
+            self.clock = t.Clock(t.start.image, mem)
 
     def answer(self, op, *x):
         w = self.troubles
@@ -166,15 +173,15 @@ NEW, DONE, LOOK, FITS, XIAOMI, FAILED = "This clock has the new software", "Done
 
 async def install(tab, w, answer="Yes, keep it", seconds=30):
     await tab.until("Connect the clock"); await tab.press("Connect"); await tab.until(FITS); assert w.clock.chip.mem == t.flash; await tab.press("Install"); await tab.until(LOOK, seconds); await tab.press(answer)
-def kept(w): m = bytearray(w.clock.chip.mem); return w.running() == patch.VERSION and [t.start(m), t.start(m)] == ["changed"] * 2 and m[:t.SLOT[2]] == t.flash[:t.SLOT[2]]
+def kept(w, name="changed"): m = bytearray(w.clock.chip.mem); return w.running() == patch.VERSION and [t.start(m), t.start(m)] == [name] * 2 and m[:t.SLOT[2]] == t.flash[:t.SLOT[2]]
 
 async def smooth(tab, w):
     await tab.until("Connect the clock"); await tab.picture("1_connect"); await tab.press("Connect"); await tab.until(FITS); await tab.picture("2_fits"); await tab.press("Install"); await tab.until(LOOK); await tab.picture("3_look")
-    assert w.running() == b"Lt0014" and w.starts == ["changed, on trial"]; await tab.press("Yes, keep it"); await tab.until(DONE); await tab.picture("4_done")
+    assert w.running() == b"Lt" + patch.VERSION[2:] and w.starts == ["changed, on trial"]; await tab.press("Yes, keep it"); await tab.until(DONE); await tab.picture("4_done")
     [(_, off, zone)] = w.log; assert kept(w) and zone == 0 and -.5 < off < 1, off; await tab.press("More"); text = await tab.until(NEW); await tab.picture("5_more"); assert f"Version {VERSION}. Its time is right." == text
     await tab.press("Back to Xiaomi's software"); await tab.until(XIAOMI); assert w.starts[-1] == "stock" and w.packets == len(update.package(t.small)) // 180 + 2; return "install, confirm, time set, back to the stock firmware"
 async def elsewhere(tab, w): await tab.until("Connect the clock"); assert "does not change by itself" in await tab.js("document.getElementById('summer').textContent"); return f"time zone {ZONE}: takes the version without summer time; " + await smooth(tab, w)
-async def no(tab, w): await install(tab, w, "No, go back"); await tab.until(XIAOMI); assert w.starts == ["changed, on trial", "stock"]; return "'No, go back': the stock firmware runs again"
+async def no(tab, w): await install(tab, w, "No, go back"); await tab.until(XIAOMI); assert w.starts == ["changed, on trial", "stock"], w.starts; return "'No, go back': the stock firmware runs again"
 async def lossy(tab, w): await install(tab, w); await tab.until(DONE); assert kept(w) and w.packets > 30; return f"connection lost three times during the transfer: installed in the fourth attempt, {w.packets} packets"
 async def narrow(tab, w): await install(tab, w, seconds=60); await tab.until(DONE); assert kept(w); return f"connection for packets of only 20 bytes: installed, {w.packets} packets"
 async def middle(tab, w): await install(tab, w); await tab.until(DONE); assert kept(w) and w.packets == len(update.package(t.small)) // 180 + 1; return f"connection for packets of 182 bytes: installed at once, {w.packets} packets"
@@ -190,14 +197,27 @@ async def far(tab, w):
     await tab.until("Connect the clock"); await tab.press("Connect"); await tab.until(FAILED, 60); assert w.clock.chip.mem == t.flash; w.troubles.clear(); await tab.press("Try again"); await tab.until(FITS); return "clock out of reach: gives up after a while and says so, goes on when it is closer"
 async def other_version(tab, w): await tab.until("Connect the clock"); await tab.press("Connect"); assert "1.1.2_0085" in await tab.until("This clock has another software version"); assert w.clock.chip.mem == t.flash; return "another version: refuses, nothing changed"
 async def simulated(tab, w):
-    name = w.troubles["hardware"].decode()[-2:]; await tab.until("Connect the clock"); await tab.press("Connect"); text = await tab.until(FITS); assert f"type {name}." in text and "simulation" in text, text; await tab.picture(f"6_{name}"); await tab.press("Install"); await tab.until(LOOK); await tab.press("Yes, keep it"); await tab.until(DONE)
-    m = bytearray(w.clock.chip.mem); assert w.running() == patch.VERSION and [t.start(m), t.start(m)] == ["changed"] * 2; return f"display {name}: says that it has only been simulated, installed"
+    name = w.troubles["hardware"].decode()[-2:]; await tab.until("Connect the clock"); await tab.press("Connect"); text = await tab.until(FITS); assert f"type {name}." in text and ("simulation" if name != "A1" else "version 13 did not run") in text, text; await tab.picture(f"6_{name}"); await tab.press("Install"); await tab.until(LOOK); await tab.press("Yes, keep it"); await tab.until(DONE)
+    m = bytearray(w.clock.chip.mem); assert w.running() == patch.VERSION and [t.start(m), t.start(m)] == ["changed"] * 2; return f"display {name}: says how far it has been tried, installed"
 async def other_display(tab, w): await tab.until("Connect the clock"); await tab.press("Connect"); assert "type W4" in await tab.until("This clock has another display"); assert w.clock.chip.mem == t.flash; return "another display: refuses, nothing changed"
 async def other_model(tab, w): await tab.until("Connect the clock"); await tab.press("Connect"); await tab.until("This is a different model"); assert w.clock.chip.mem == t.flash; return "clock with other electronics: says so, although it speaks the same language"
 async def newer(tab, w):
     await tab.until("Connect the clock"); await tab.press("Connect"); assert "Telink" in await tab.until("This is the newer version of the clock"); assert not w.connected and w.clock.chip.mem == t.flash; w.troubles.clear()
     await tab.press("Choose the clock again"); await tab.until("Connect the clock"); await tab.press("Connect"); await tab.until(FITS); return "newer clock with a Telink chip chosen: says so without connecting, then takes the older one"
-async def crash(tab, w): await tab.until("Connect the clock"); await tab.press("Connect"); await tab.until(FITS); await tab.press("Install"); await tab.until("The clock runs Xiaomi's software"); assert w.starts == ["changed, on trial", "stock"]; return "the new firmware restarts by itself: the stock firmware runs, the page says so"
+BACK, HANGS, FAILS = "The clock runs Xiaomi's software", (t.WATCHDOG, 0x07FCC44E, 0x07FCC46C), (t.FAULT, 0x07F02984, 0x07FC1236)
+async def begin(tab): await tab.until("Connect the clock"); await tab.press("Connect"); await tab.until(FITS); await tab.press("Install")
+async def logged(tab, *what):
+    """Is the log open, and can it be copied?"""
+    assert await tab.js("document.querySelector('details').open"); await tab.press("Copy the log"); await asyncio.sleep(.2); text = await tab.js("window.copied"); assert all(x in text for x in what), text; assert "copied" in (await tab.state())[1]
+async def crash(tab, w):
+    await begin(tab); await tab.until(LOOK); assert w.starts == ["changed, on trial", "careful, on trial: C 07fcc44e 07fcc46c " + w.starts[1].split()[-1]], w.starts; await tab.press("Yes, keep it"); text = await tab.until(DONE); await tab.picture("7_careful")
+    assert "more careful variant" in text and kept(w, "careful"), text; await logged(tab, '"says":"C 7fcc44e from 7fcc46c, '); ago = int((await tab.js("window.copied")).split("from 7fcc46c, ")[1].split()[0]); assert 5 <= ago < 40, ago; return f"the new firmware hangs: runs in the careful variant, the page says so and when it was ({ago} s before)"
+async def crash_twice(tab, w):
+    await begin(tab); text = await tab.until(BACK); await tab.picture("8_gave_up"); assert w.starts[2].startswith("stock, gave up: C 07f02984 07fc1236"), w.starts; assert "stopped twice" in text and "report" in text, text; await logged(tab, '"says":"C 7f02984 from 7fc1236, ', '"why":"C"'); m = bytearray(w.clock.chip.mem); assert t.start(m) == "stock"
+    w.troubles["late"] = True; await tab.press("Start again"); await tab.until(FITS); await tab.press("Install"); await tab.until(LOOK); await tab.press("Yes, keep it"); await tab.until(DONE); assert kept(w); return "the careful variant fails as well: the stock firmware runs, the page says why. Installed again after that: does not take the old reason for the new one"
+async def no_reason(tab, w): await begin(tab); text = await tab.until(BACK, 60); assert w.starts[-1] == "stock" and "not started" in text and "batteries out" in text, (text, w.starts); await logged(tab, '"version":0'); return "clock without a reason: the page says what to do"
+async def power(tab, w): await begin(tab); text = await tab.until(BACK, 60); assert w.starts == ["changed, on trial", "stock, gave up: P"] and "power was gone" in text, (text, w.starts); return "the power is gone during the trial: the page speaks of the batteries"
+async def other_build(tab, w): await begin(tab); text = await tab.until(BACK, 60); assert w.starts == ["another build, gave up: F 70556 20"] and "not quite the one" in text, (text, w.starts); await logged(tab, '"says":"F 70556 20"'); return "another build of the stock firmware with the same number: runs unchanged, the page says which parts differ"
 async def in_use(tab, w): before = bytes(w.clock.chip.mem); await tab.until("Connect the clock"); await tab.press("Connect"); await tab.until(FITS); await tab.press("Install"); assert "batteries out for 10 seconds" in await tab.until(FAILED); assert w.clock.chip.mem == before; return "slot 2 in use, but not started: refused by the clock, the page says what helps"
 async def cancelled(tab, w): await tab.until("Connect the clock"); await tab.press("Connect"); await asyncio.sleep(.5); await tab.until("Connect the clock"); await tab.press("Connect"); await tab.until(FITS); return "nothing chosen in the list: back to the start"
 async def not_now(tab, w): await tab.until("Connect the clock"); await tab.press("Connect"); assert "display type LN." in await tab.until(FITS); await tab.press("Not now"); await tab.until("Connect the clock"); assert w.clock.chip.mem == t.flash; return "'Not now': back to the start"
@@ -211,7 +231,7 @@ async def older(tab, w): await tab.until("Connect the clock"); await tab.press("
 
 async def twelve(tab, w): await tab.until("Connect the clock"); await tab.press("Connect"); await tab.until(NEW); assert await tab.js("document.querySelectorAll('#buttons button').length") == (3 if "hardware" not in w.troubles else 4); return f"version 12, display {w.troubles.get('hardware', b'LN').decode()[-2:]}: {'no update offered, nothing has changed there' if 'hardware' not in w.troubles else 'update offered'}"
 def earlier(v=b"LL0010"): m = bytearray(t.running(2)); m[patch.VERSION_AT - t.BASE:patch.VERSION_AT - t.BASE + 6] = v; return bytes(m)
-SCENES = [(smooth, {}), (no, {}), (lossy, {"lose": (1, 9, 20)}), (narrow, {"mtu": 23}), (narrow, {"mtu": 23, "silent": True}), (middle, {"mtu": 185}), (stale, {"stale": True}), (forgotten, {}), (another, {}), (far, {"unreachable": 99}), (other_version, {"version": b"1.1.2_0085"}), (other_display, {"hardware": b"F2_W4"}), *((simulated, {"hardware": b"F2_" + name, "mem": t.flipped(t.flash, 0x38401, 0x10 ^ n << 4)}) for name, n in t.FITTING if name != b"LN"), (other_model, {"other_model": True, "version": b"2.0.1_0060"}), (newer, {"name": "LYWSD02MMC"}), (crash, {"crash": True}),
+SCENES = [(smooth, {}), (no, {}), (lossy, {"lose": (1, 9, 20)}), (narrow, {"mtu": 23}), (narrow, {"mtu": 23, "silent": True}), (middle, {"mtu": 185}), (stale, {"stale": True}), (forgotten, {}), (another, {}), (far, {"unreachable": 99}), (other_version, {"version": b"1.1.2_0085"}), (other_display, {"hardware": b"F2_W4"}), *((simulated, {"hardware": b"F2_" + name, "mem": t.flipped(t.flash, 0x38401, 0x10 ^ n << 4)}) for name, n in t.FITTING if name != b"LN"), (other_model, {"other_model": True, "version": b"2.0.1_0060"}), (newer, {"name": "LYWSD02MMC"}), (crash, {"crashes": [HANGS]}), (crash_twice, {"crashes": [HANGS, FAILS]}), (no_reason, {"crashes": [HANGS, HANGS], "again": True}), (power, {"power": True}), (other_build, {"image": t.variant, "mem": t.with_slot(t.variant, 1, t.flash, 255)}),
           (in_use, {"mem": t.with_slot(t.older)}), (cancelled, {"cancelled": True}), (not_now, {}), (off, {"off": True}), (unsupported, {}), (reloaded, {"image": t.running(2, True), "mem": ON_TRIAL}), (deaf, {"image": t.running(2, True), "mem": ON_TRIAL, "deaf": True}),
           (drifted, {"image": t.full, "mem": INSTALLED}), (older, {"image": earlier(), "mem": INSTALLED}), (twelve, {"image": earlier(b"LL0012"), "mem": INSTALLED}), (twelve, {"image": earlier(b"LL0012"), "mem": INSTALLED, "hardware": b"F2_A1"})]
 

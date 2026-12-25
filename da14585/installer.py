@@ -11,8 +11,8 @@ import patch, update
 def page(app):
     packages = {"version": int(patch.VERSION[2:])}
     for name, summer in (("plain", False), ("summer", True)):      # the page takes the one for the time zone of the visitor
-        _, changes, _ = patch.build(app, summer=summer)
-        packages[name] = base64.b64encode(update.package(patch.starter(app, changes)[0])).decode()
+        _, changes, sym = patch.build(app, summer=summer)
+        packages[name] = base64.b64encode(update.package(patch.starter(app, changes, sym)[0])).decode()
     before, rest = (patch.HERE / "installer.html").read_text().split("/*PACKAGES*/")
     return before + json.dumps(packages) + rest.split("/**/", 1)[1]
 

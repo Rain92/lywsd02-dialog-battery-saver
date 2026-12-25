@@ -32,6 +32,7 @@ static int is_correction(void (*f)(void)) { return f == correct_rtc; }
 static int is_correction(void (*f)(void)) { (void)f; return 0; }
 #endif
 uint8_t timer_start(uint32_t d, void (*f)(void)) { CHECK(d >= 1 && d <= 6000, "delay %u", d); for (int i = 1; i < 8; i++) if (!tm[i].f) { tm[i].f = f; tm[i].due = t10 + d; return i; } CHECK(0, "no timer left"); return 0; }
+void stock_restart(void) { CHECK(0, "restarts"); }
 void timer_cancel(uint8_t h) { CHECK(h && (tm[h].f == heartbeat || is_correction(tm[h].f)), "cancels the wrong timer %d", h); tm[h].f = 0; }
 void unpack_time(uint32_t n, volatile struct tm8 *p) { struct tm d; time_t t = n; gmtime_r(&t, &d); p->now = n; p->sec = d.tm_sec; p->min = d.tm_min; p->hour = d.tm_hour; p->day = d.tm_mday; p->wday = d.tm_wday; p->month = d.tm_mon + 1; p->year = d.tm_year % 100; }
 static void sensor_done(void);

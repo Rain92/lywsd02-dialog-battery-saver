@@ -18,7 +18,7 @@ rom, ram, flash = ((BK / f).read_bytes() for f in ("boot_rom.bin", "stock_ram_ru
 stock = flash[SLOT[1] + 64:SLOT[1] + 64 + SIZE]
 o = patch.arguments().parse_args([str(BK / "stock_flash_1.bin"), "-", *(a for a in sys.argv[1:] if a != "-v")])
 with contextlib.redirect_stdout(io.StringIO()): full, changes, symbols = patch.build(stock, **patch.settings(o))
-small, starter_symbols = patch.starter(stock, changes)
+small, starter_symbols = patch.starter(stock, changes, symbols)
 older = full[:-1] + bytes([full[-1] ^ 1])                        # some other program
 MARKS = (64 + len(small) + 4095) // 4096 * 4096 - 16
 
@@ -150,30 +150,53 @@ class Starter(Program):
         return self.remap
 
 
-def running(own=2, trial=False):
+def running(own=2, trial=False, careful=False):
     """What starter.c makes of the stock firmware in RAM"""
     m = bytearray(full); m[patch.SLOT_AT - BASE] = own
+    for at, new in patch.careful(stock, symbols) if careful else (): m[at - BASE:at - BASE + len(new)] = new
     if trial: m[patch.TRIAL_AT - BASE:patch.TRIAL_AT - BASE + 4] = struct.pack("<I", SLOT[own] + MARKS); m[patch.VERSION_AT - BASE + 1] = ord("t")
     return bytes(m)
 
-NAMES = {stock: "stock", older: "other", running(2, True): "changed, on trial", running(1, True): "changed, on trial, starter in slot 1", running(1): "changed, starter in slot 1", full: "changed"}
+def flipped(m, a, mask): m = bytearray(m); m[a] ^= mask; return m
+variant = bytes(flipped(stock, 5 * 4096 + 100, 1))               # like another build of the stock firmware with the same number
+NAME = patch.VERSION_AT - BASE; rest = lambda m: m[:NAME] + m[NAME + 14:]
+KNOWN = {rest(m): (what, state) for m, what, state in [(stock, "stock", "mi"), (older, "other", "LL"), (variant, "another build", "mi")] + [(running(own, on, slow), ("careful" if slow else "changed") + ", on trial" * on + ", starter in slot 1" * (own == 1), "Lt" if on else "LL") for own in (1, 2) for on in (True, False) for slow in (True, False)]}
+def told(report):
+    """What starter.c says when something did not work: a letter and two numbers of 21 bits"""
+    x = 0
+    for c in report[1:]: x = x << 6 | c - 48
+    a, b, k = x >> 21, x & 0x1FFFFF, chr(report[0]); place = lambda v: f"{(BASE if v >> 16 & 1 else 0x07F00000) + (v & 0xFFFF) * 2:08x}"
+    return {"C": lambda: f"C {place(a)} {place(b)} {a >> 17 << 4 | b >> 17}", "S": lambda: f"S {a << 21 | b}", "F": lambda: f"F {a} {b:x}", "D": lambda: f"D {a:x}"}.get(k, lambda: k)()
+def describe(got):
+    """Which program is this, and what does its name say?"""
+    what, state = KNOWN.get(rest(got), ("damaged stock" if sum(a != b for a, b in zip(got, stock)) == 1 else "nothing useful", got[NAME:NAME + 2].decode("latin1"))); name = got[NAME:NAME + 14]
+    if name == b"miaomiaoce.com" or name[6:] == (b" careful" if "careful" in what else b" changed"): assert name[:2].decode() == state, name; return what
+    assert name[:2] == (b"Lx" if state == "mi" else state.encode()) and name[2:6] == patch.VERSION[2:], name
+    assert update.said(name)[:2] == ({"mi": "gave up", "Lt": "on trial", "LL": "confirmed"}[state], int(patch.VERSION[2:])) and [x for x in told(name[6:]).split() if x not in update.said(name)[2].replace(",", "").split()] == [], (told(name[6:]), update.said(name)); return f"{what}{', gave up' * (state == 'mi')}: {told(name[6:])}"
 
 class Upset:
     """Falsifies some of the bytes that are read, counted from the first one of a start"""
     def __init__(self, which, how): self.which, self.how, self.n = which, how, -1
     def __call__(self, v): self.n += 1; return self.how(v) if self.n in self.which else v
 
-def start(mem, asleep=True, faults=0, protected=False, upset=None, quick=False):
-    """A complete start with this flash memory -> which program runs at the end; mem gets changed like the chip"""
+def start(mem, asleep=True, faults=0, protected=False, upset=None, quick=False, ram=None):
+    """A complete start with this flash memory -> which program runs at the end; mem gets changed like the chip. ram: what is still there from before, None = the power was gone"""
     chip = Chip(mem, asleep); chip.log = []
     for _ in range(3):
         chip.asleep = False; got = boot(chip); chip.asleep = asleep
         if got[:len(small)] != small: break
-        p = Starter(got[:len(small)], chip, quick); chip.faults, chip.protected, chip.upset, upset = faults, protected, upset, None
+        p = Starter(got[:len(small)] + (ram or b"")[len(small):], chip, quick); chip.faults, chip.protected, chip.upset, upset = faults, protected, upset, None
         if p.run() == 2: got = p.peek(BASE, SIZE); break
     else: got = b""
-    assert not chip.wrong, chip.wrong; start.ops = chip.ops; mem[:] = chip.mem
-    return NAMES.get(got, "damaged stock" if sum(a != b for a, b in zip(got, stock)) == 1 else "nothing useful")
+    assert not chip.wrong, chip.wrong; start.ops = chip.ops; mem[:] = chip.mem; start.image = got
+    return describe(got) if got else "nothing useful"
+
+WATCHDOG, FAULT = 0x07FC05C4, 0x07FC05DC                         # where the processor goes when the program hangs or fails
+def crashed(image, why=WATCHDOG, at=0x07FCC44E, by=0x07FCC46C, time=1798300000):
+    """The memory after this program has crashed there: its own code runs until it restarts the chip"""
+    p = Program(image.ljust(0x18000, b"\xa5"), Chip(flash)); p.u.mem_write(0x07FD4660, struct.pack("<I", time)); frame = struct.pack("<8I", 0, 0, 0, 0, 0, by | 1, at, 1 << 24); p.u.mem_write(0x07FD3000, frame); restarts = []
+    p.u.hook_add(UC_HOOK_MEM_WRITE, lambda u, _, a, n, v, d: (restarts.append(v & 3), u.emu_stop()) if v & 0x8000 else None, begin=0x50000012, end=0x50000013)
+    p.u.reg_write(UC_ARM_REG_SP, 0x07FD3000); p.u.reg_write(UC_ARM_REG_LR, 0xFFFFFFF9); p.u.emu_start(why | 1, STOP, count=1000); assert restarts == [0], restarts; return p.peek(BASE, 0x18000)
 
 
 # --------------------------------------------------------------------------------------------------------- a clock in use
@@ -301,11 +324,19 @@ def trial(where):
     before = with_slot(small, 2) if where == 2 else with_slot(small, 1, MOVED, 1); tail = "" if where == 2 else ", starter in slot 1"; m = bytearray(before); s = start(m)
     tried = bytearray(before); tried[SLOT[where] + MARKS + 1] = 0
     yield s == "changed, on trial" + tail and m == tried, f"starter in slot {where}: first start: {s}; notes only the attempt"
-    again = bytearray(m); r = [start(again), start(again)]; gone = bytearray(tried); gone[SLOT[where] + 2] = 0
-    yield r == (["stock"] * 2 if where == 2 else ["stock"] * 2) and again == gone, f"   started again without a sign of life: {r}, starter made invalid"
+    first = start.image; again = bytearray(m); r = [start(again), start(again)]; gone = bytearray(tried); gone[SLOT[where] + 2] = 0
+    yield r == ["stock, gave up: P", "stock"] and again == gone, f"   the batteries were out before a phone set the time: {r}, starter made invalid"
+    slow = bytearray(tried); slow[SLOT[where] + MARKS + 2] = 0
+    for why, name in ((WATCHDOG, "hangs"), (FAULT, "fails")):
+        x = bytearray(m); r = [start(x, ram=crashed(first, why))]; second = start.image; same = x == slow; y, z = bytearray(x), bytearray(x)
+        r += [start(y, ram=crashed(second, why, 0x07F02984, 0x07FC1236)), start(y)]; r += [start(z), start(z)]; off = bytearray(slow); off[SLOT[where] + 2] = 0
+        yield same and y == z == off and r == ["careful, on trial" + tail + ": C 07fcc44e 07fcc46c 96", "stock, gave up: C 07f02984 07fc1236 96", "stock", "stock, gave up: P", "stock"], f"   it {name} on trial: a careful attempt, which says where it happened; then once more, or the batteries out: {r}"
+    x = bytearray(m); left = bytearray(first.ljust(0x18000, b"\xa5")); left[0x07FD4660 - BASE:0x07FD4664 - BASE] = struct.pack("<I", 1798300000); r = start(x, ram=bytes(left)); yield x == slow and r == f"careful, on trial{tail}: S 1798300000", f"   restarted without a crash: {r}"
+    c = Clock(second, slow, True); set_time(c, 1798300000); sure = bytearray(slow); sure[SLOT[where] + MARKS] = 0; kept = bytearray(c.chip.mem); r = [start(kept) for _ in range(3)]
+    yield c.peek(patch.VERSION_AT, 6) == patch.VERSION and kept == sure and r == ["careful" + tail] * 3 and not start.ops, f"   a phone sets the time in the careful attempt: confirmed, stays careful: {r}, nothing written any more"
     c = Clock(stock, again); r = [attempt(c, small_package), start(bytearray(c.chip.mem))]; other = 3 - where
     yield r == ["ok", "changed, on trial" + tail] and c.chip.mem[SLOT[other]:END[other]] == before[SLOT[other]:END[other]], f"   can be installed again: {r}"
-    c = Clock(running(where, True), m, True); same = c.peek(patch.VERSION_AT, 6) == b"Lt0014"; set_time(c, 1798300000); same &= c.peek(patch.VERSION_AT, 6) == patch.VERSION == b"LL0014"; kept = bytearray(c.chip.mem); sure = bytearray(tried); sure[SLOT[where] + MARKS] = 0
+    c = Clock(running(where, True), m, True); same = c.peek(patch.VERSION_AT, 6) == b"Lt0015"; set_time(c, 1798300000); same &= c.peek(patch.VERSION_AT, 6) == patch.VERSION == b"LL0015"; kept = bytearray(c.chip.mem); sure = bytearray(tried); sure[SLOT[where] + MARKS] = 0
     r = [start(kept) for _ in range(3)]; yield same and kept == sure and r == ["changed" + tail] * 3 and kept == sure and not start.ops, f"   a phone sets the time: confirmed in the flash memory; after that: {r}, nothing written any more"
     c = Clock(running(where), kept, True); r = [attempt(c, small_package), start(bytearray(c.chip.mem))]
     yield r == ["ok", "changed, on trial" + tail] and c.chip.mem[SLOT[other]:END[other]] == kept[SLOT[other]:END[other]], f"   next update from the changed firmware: {r}, replaces the starter in slot {where}, not the stock firmware"
@@ -315,25 +346,31 @@ def set_time(c, now):
     if not hasattr(c, "set"): c.set = []; c.at(0x07FC905A, lambda t, *_: (c.set.append(t), c.ret(0)))
     n = len(c.set); c.u.mem_write(MESSAGES, struct.pack("<3HIb", 0, 0, 5, now, 0)); c.call(0x07FC7952, 0, MESSAGES); assert c.set[n:] == [now] and not c.chip.wrong, (c.set, c.chip.wrong)
 
-def flipped(m, a, mask): m = bytearray(m); m[a] ^= mask; return m
 FITTING = [(b"WF", 0), (b"LN", 1), (b"W2", 2), (b"W3", 3), (b"A1", 6)]        # displays
-DOUBTS = {**{f"display type {n}": (flipped(with_slot(small), 0x38401, 0x10 ^ n << 4), "changed, on trial" if n in dict(FITTING).values() else "stock", {}) for n in range(16)},
+DOUBTS = {**{f"display type {n}": (flipped(with_slot(small), 0x38401, 0x10 ^ n << 4), "changed, on trial" if n in dict(FITTING).values() else f"stock, gave up: D {n << 4:x}", {}) for n in range(16)},
           "another firmware in the other slot": (with_slot(small, 2, with_slot(older, 1, flash, 255)), "other", {}),
+          "another build of the stock firmware with the same number": (with_slot(small, 2, with_slot(variant, 1, flash, 255)), "another build, gave up: F 70556 20", {}),
+          "header of the stock firmware with another size and checksum": (flipped(flipped(with_slot(small), SLOT[1] + 4, 0x40), SLOT[1] + 9, 255), "changed, on trial", {}),
           "a wrong bit in the stock firmware: leaves it to the boot loader, which starts it like before the installation": (flipped(with_slot(small), SLOT[1] + 64 + 40000, 8), "damaged stock", {}),
           "no undisturbed reading": (with_slot(small), "stock", {"faults": 99}),
           "five disturbed readings in a row": (with_slot(small), "changed, on trial", {"faults": 5}),
           "flash memory awake": (with_slot(small), "changed, on trial", {"asleep": False}),
-          "flash memory cannot be changed: starts the stock firmware itself": (with_slot(small), "stock", {"protected": True}),
+          "flash memory cannot be changed: starts the stock firmware itself": (with_slot(small), "stock, gave up: W", {"protected": True}),
           "the same with another firmware in the other slot": (with_slot(small, 2, with_slot(older, 1, flash, 255)), "other", {"protected": True}),
           "the same, confirmed before": (flipped(with_slot(small), SLOT[2] + MARKS, 255), "changed", {"protected": True})}
+def later(where):
+    """Confirmed long ago, then it crashes: careful until the next start, nothing is written"""
+    before = bytearray(with_slot(small) if where == 2 else with_slot(small, 1, MOVED, 1)); before[SLOT[where] + MARKS] = before[SLOT[where] + MARKS + 1] = 0; m = bytearray(before); tail = "" if where == 2 else ", starter in slot 1"
+    r = [start(m, ram=crashed(running(where), FAULT)), start(m, ram=bytes(start.image.ljust(0x18000, b"\xa5"))), start(m)]; yield m == before and r == [f"careful{tail}: C 07fcc44e 07fcc46c 96", "changed" + tail, "changed" + tail], f"starter in slot {where}, confirmed, crashes later: {r}"
+
 def doubt(what):
     before, want, more = DOUBTS[what]; m = bytearray(before); s = start(m, **more); after = bytearray(before)
     if "protected" not in more:
         after[SLOT[2] + MARKS + 1] = 0
-        if want != "changed, on trial": after[SLOT[2] + 2] = 0   # its own valid flag
+        if not want.startswith("changed"): after[SLOT[2] + 2] = 0   # its own valid flag
     yield s == want and m == after, f"starter: {what}: {s}"
 
-SHORT = 60                                                       # so many bytes at the beginning: all the short readings
+SHORT = 78                                                       # so many bytes at the beginning: all the short readings
 def disturbed(where, sure, part):
     """Every single byte of the short readings falsified, and whole pieces: a confirmed installation survives that. On trial at least the stock firmware does, and the clock always starts"""
     before = with_slot(small, 2) if where == 2 else with_slot(small, 1, MOVED, 1); other = 3 - where; bad, n, seen = [], 0, {}
@@ -343,7 +380,7 @@ def disturbed(where, sure, part):
     for what, which, how in cases[part::PARTS]:
         m = bytearray(before); r = [start(m, upset=Upset(which, how), quick=True), start(m, quick=True)]; n += 1
         for x in r: x = x.split(",")[0]; seen[x] = seen.get(x, 0) + 1
-        if m[SLOT[other]:END[other]] != before[SLOT[other]:END[other]] or not all(x.split(",")[0] in ("changed", "changed" if sure else "stock") for x in r) or m[END[2]:] != before[END[2]:] or m[:SLOT[1]] != before[:SLOT[1]]: bad.append((what, r))
+        if m[SLOT[other]:END[other]] != before[SLOT[other]:END[other]] or not all(x.split(",")[0] in ("changed", "careful", "changed" if sure else "stock") for x in r) or m[END[2]:] != before[END[2]:] or m[:SLOT[1]] != before[:SLOT[1]]: bad.append((what, r))
     yield not bad, f"starter in slot {where}, {'confirmed' if sure else 'on trial'}: {n} kinds of disturbed short readings: stock firmware untouched, both starts work {seen} {bad[:4]}"
 PARTS = 4
 
@@ -353,9 +390,16 @@ def free_of_stock():
     n = max(k for k in range(4, 40) if shared(k)); yield n <= 12, f"small image, {len(small)} bytes: shares at most {n} bytes in a row with the stock firmware ({shared(n)[0].hex()})"
 
 
-JOBS = [(loader,), (complete, "stock firmware, slot 2 empty", full, 290), (complete, "changed firmware, slot 2 in use", full, 290), *((complete, n, small, len(small_package) // 244 + 1) for n in SITUATIONS),
+def never_ready():
+    """An A1 display that never says "ready": the stock firmware waits until the watchdog restarts the clock, the changed one goes on after about 3 s"""
+    def waits(image, limit):                                         # -> does it come back? Its last sign of life for the watchdog
+        u = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS); u.mem_map(BASE, 0x18000); u.mem_write(BASE, image); u.mem_map(0x50000000, 0x10000); u.reg_write(UC_ARM_REG_SP, 0x07FD7E00); u.reg_write(UC_ARM_REG_LR, STOP | 1)
+        u.emu_start(0x07FCC448 | 1, STOP, count=limit); return u.reg_read(UC_ARM_REG_PC) == STOP, struct.unpack("<H", u.mem_read(0x50003100, 2))[0]
+    r = [waits(stock, 3_000_000), waits(full, 20_000_000), waits(full, 30_000_000)]; yield r == [(False, 0), (False, 200), (True, 200)], f"display A1 that never gets ready: {r}"
+
+JOBS = [(loader,), (never_ready,), (complete, "stock firmware, slot 2 empty", full, 290), (complete, "changed firmware, slot 2 in use", full, 290), *((complete, n, small, len(small_package) // 244 + 1) for n in SITUATIONS),
         *((lost, n, package, 100) for n in list(SITUATIONS)[:2]), *((lost, n, small_package, k) for n in SITUATIONS for k in (1, 9)), *((refused, n) for n in list(SITUATIONS)[:2]), (protected,), (removing,), (strange,), (narrow, 23, package), (narrow, 100, package), (narrow, 23, small_package),
-        (trial, 2), (trial, 1), *((doubt, x) for x in DOUBTS), *((disturbed, n, sure, k) for n in (2, 1) for sure in (True, False) for k in range(PARTS)), (free_of_stock,)]
+        (trial, 2), (trial, 1), (later, 2), (later, 1), *((doubt, x) for x in DOUBTS), *((disturbed, n, sure, k) for n in (2, 1) for sure in (True, False) for k in range(PARTS)), (free_of_stock,)]
 def run(i):
     got, since = [], time.monotonic()
     try:

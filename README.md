@@ -22,7 +22,7 @@ The label does not help: the clock this was made for says LYWSD02MMC and still h
 | Chip | Dialog DA14585 | Telink TLSR825x |
 | On sale | from 2019 | from 2022 |
 
-Xiaomi has built in several displays that look the same. The software fits all types that Xiaomi's software 1.1.2_0097 can draw on: **LN**, **A1**, **WF**, **W2** and **W3**. The installation page tells you which one your clock has. LN is thoroughly tested. **The others are new here and have only been tried in a simulation so far.**
+Xiaomi has built in several displays that look the same. The software fits all types that Xiaomi's software 1.1.2_0097 can draw on: **LN**, **A1**, **WF**, **W2** and **W3**. The installation page tells you which one your clock has. LN is thoroughly tested. **The others have only worked in a simulation so far.** On the first real clock with A1, version 13 did not run, and the clock went back to Xiaomi's software by itself. Version 15 is more careful there, and if it does not run either, the clock says why.
 
 For the newer version there is [software by pvvx](https://pvvx.github.io/LYWSD02MMC/). More about the versions: [lywsd02-atlas](https://github.com/paznip/lywsd02-atlas), [pvvx about the older one](https://pvvx.github.io/LYWSD02/).
 
@@ -83,15 +83,17 @@ You need an **Android phone or a computer** with Bluetooth, and **Chrome or Edge
 
 Everything happens between your browser and the clock, the page sends nothing to anybody.
 
-**If something goes wrong:** the new software is only on trial until you have confirmed that the clock works. If you do not, or if it hangs, take the batteries out for 10 seconds, and Xiaomi's software is back. Later you can go back with the button "Back to Xiaomi's software" on the same page.
+**If something goes wrong:** the new software is only on trial until you have confirmed that the clock works. If you do not, take the batteries out for 10 seconds, and Xiaomi's software is back. If the new software stops during the trial, the clock tries it once more in a careful variant and then goes back by itself. The page tells you what happened, with a log that you can send. Later you can go back with the button "Back to Xiaomi's software" on the same page.
 
 **Changing the batteries:** leave them out for about 10 seconds. If the display stands still afterwards, take them out once more. That can happen with Xiaomi's software as well: it is a weakness of the chip.
 
 ## How well is it tested?
 
-So far with **one clock** (display LN) and **one computer** (Linux). There it was installed, confirmed, removed and interrupted on purpose, and the clock's whole memory was compared every time. Simulated clocks have run for many days, and the changes were tested against Xiaomi's original code in an emulator.
+So far it runs on **one clock** (display LN), installed from **one computer** (Linux). There it was installed, confirmed, removed and interrupted on purpose, and the clock's whole memory was compared every time. Simulated clocks have run for many days, and the changes were tested against Xiaomi's original code in an emulator.
 
-**Not tried yet:** the displays A1, WF, W2 and W3 on a real clock, other clocks, Android, Windows, macOS, and Xiaomi's app after the installation. If you try one of them, please [write how it went](https://github.com/Rain92/lywsd02-dialog-battery-saver/issues), also when everything worked. You use it at your own risk.
+**Did not work yet:** a second clock, with the display A1. It went back to Xiaomi's software by itself, nothing was damaged.
+
+**Not tried yet:** the displays WF, W2 and W3 on a real clock, other clocks with LN, Android, Windows, macOS, and Xiaomi's app after the installation. If you try one of them, please [write how it went](https://github.com/Rain92/lywsd02-dialog-battery-saver/issues), also when everything worked. You use it at your own risk.
 
 ## For the curious
 

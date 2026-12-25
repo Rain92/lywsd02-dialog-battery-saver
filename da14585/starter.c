@@ -2,13 +2,16 @@
  * Xiaomi's has to be sent to a clock. At every start it reads the stock firmware from the other slot into RAM, checks it,
  * applies the changes there and starts it in the same way as the boot loader does.
  *
- * After an installation it is on trial until a phone has set the time. When the clock starts a second time without that, or
- * when anything else is not as expected, it makes its own slot invalid and restarts the clock. Then the boot loader starts the
- * stock firmware as if nothing had happened.
+ * After an installation it is on trial until a phone has set the time. When the program crashes on trial, the next start
+ * leaves out the changes that could depend on the single clock (careful[]). When it crashes after the confirmation, only the
+ * next start does.
+ * When the clock starts once more without confirmation, when its batteries were out, or when anything else is not as expected,
+ * this program makes its own slot invalid and starts the stock firmware unchanged. Only its manufacturer name says why until
+ * the next start, which is then the boot loader's, as if nothing had happened.
  *
  * Linked by patch.py: .boot runs where the boot loader puts it, the rest where the boot loader itself runs. */
 #include <stdint.h>
-#include "patches.h"        /* from patch.py: STOCK_SIZE, STOCK_CRC, SLOT_AT, TRIAL_AT, MARK_AT, patches[] */
+#include "patches.h"        /* from patch.py: STOCK_SIZE, STOCK_CRC, parts[], SLOT_AT, TRIAL_AT, NAME_AT, NOTE_AT, NOTE, VERSION, patches[], careful[] */
 
 #define R16(a)       (*(volatile uint16_t *)(a))
 #define P0_IN        R16(0x50003000)
@@ -33,9 +36,10 @@ enum { SPI_CLOCK = 0x800, SPI_ON = 1, SPI_8MHZ = 0x10, SPI_READY = 0x2000 };
 #define FITS(type)   (0x4F >> ((type) >> 4) & 1)
 #define SECTOR       4096u
 extern uint8_t IMAGE_SIZE[], MAIN_LOAD[], MAIN_START[], MAIN_END[];      /* from the linker */
-/* Two marks in the last bytes of the slot's last sector. Every installation erases them. */
+/* Marks in the last bytes of the slot's last sector. Every installation erases them. */
 #define MARKS        (((64 + (uint32_t)IMAGE_SIZE + SECTOR - 1) & ~(SECTOR - 1)) - 16)
-enum { CONFIRMED, TRIED, NOT_YET = 0xFF };
+enum { CONFIRMED, TRIED, CAREFUL, COUNT, NOT_YET = 0xFF };
+#define TIME         0x07FD4660u             /* of the program that ran before the start, seconds since 1970 */
 
 struct header { uint8_t sig0, sig1, valid, number; uint32_t size, crc; };
 struct slots { uint32_t own, here, other; struct header stock; };        /* 1 or 2, addresses, header of the other one */
@@ -135,6 +139,42 @@ static uint32_t crc32(const uint8_t *p, uint32_t n)
 
 /* ------------------------------------------------------------------------- the work */
 enum { BOOT_ROM = 0, FROM_RAM = 2 };
+
+/* Why something did not work: a letter and two numbers of 21 bits, docs/index.html translates them.
+ * C  the program crashed. Lower 17 bits: PLACE() where it was and where that was called from, upper 4: the time, lower 8 bits
+ * S  it was restarted in another way: the time, upper 11 and lower 21 bits. In both cases the last second it counted
+ * P  the power was gone
+ * F  another firmware in the other slot: size, which of its parts[] (4 kB each) differ, 1 bit for each
+ * D  another display: type
+ * W  the flash memory cannot be written */
+struct reason { uint32_t what, a, b; };
+#define PLACE(a)     (((a) >> 1 & 0xFFFF) | ((a) >= 0x07FC0000 ? 0x10000 : 0))      /* RAM or ROM, address / 2 */
+
+static void apply(const uint8_t *p)
+{
+	for (;;) {                                               /* address and length in one word, bytes */
+		uint32_t w = p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24, n = w >> 18;
+		if (!n)
+			return;
+		uint8_t *to = RAM + (w & 0x3FFFF);
+		for (p += 4; n; n--) *to++ = *p++;
+	}
+}
+
+/* 14 characters in place of the manufacturer's name: L, state, version, reason */
+static void tell(uint8_t *name, uint32_t state, const struct reason *r)
+{
+	uint32_t a = r->a, b = r->b & 0x1FFFFF;
+
+	for (int i = 0; i < 6; i++) name[i] = VERSION[i];
+	name[1] = state;
+	name[6] = r->what;
+	for (int i = 13; i > 6; i--) {
+		name[i] = '0' + (b & 63);
+		b = b >> 6 | (a & 63) << 15;
+		a >>= 6;
+	}
+}
 __attribute__((noreturn)) static void restart(uint32_t from)
 {
 	P0_MODE(CS) = IN_PULLUP; P0_MODE(CLK) = P0_MODE(DO) = P0_MODE(DI) = IN_PULLDOWN;
@@ -146,9 +186,12 @@ __attribute__((noreturn)) static void restart(uint32_t from)
 __attribute__((section(".main"), noreturn, used)) void run(void)
 {
 	struct slots s;
-	uint8_t marks[2], type;
-	int on_trial, ok;
+	struct reason why;
+	uint8_t marks[COUNT], type;
+	int on_trial, second, ok;
+	uint32_t note[3], time = *(volatile uint32_t *)TIME;
 
+	for (int i = 0; i < 3; i++) note[i] = ((volatile uint32_t *)NOTE_AT)[i];
 	UNFREEZE = 8;
 	WATCHDOG = 255;
 	PMU_CTRL &= ~2;                                          /* power for the pins */
@@ -168,43 +211,68 @@ __attribute__((section(".main"), noreturn, used)) void run(void)
 		if (find(&s) && (!on_trial || marks[TRIED] == NOT_YET))      /* FF is also what a chip says that does not answer: is it still there? */
 			break;
 	}
-	ok = !on_trial || (marks[TRIED] == NOT_YET && mark(s.here + MARKS + TRIED));
+	/* How did it end before this start? Is its memory still there? */
+	why = note[0] == NOTE ? (struct reason){ 'C', PLACE(note[1]) | (time >> 4 & 15) << 17, PLACE(note[2]) | (time & 15) << 17 }
+	    : note[0] == NOTE_BEFORE ? (struct reason){ 'S', time >> 21, time } : (struct reason){ 'P', 0, 0 };
+	ok = 1;
+	second = why.what == 'C';                                /* crashed although it is confirmed: careful until the next start */
+	if (on_trial) {
+		second = 0;
+		if (marks[TRIED] != NOT_YET)                         /* it did not reach the confirmation */
+			ok = second = why.what != 'P' && marks[CAREFUL] == NOT_YET;
+		if (ok && !mark(s.here + MARKS + (second ? CAREFUL : TRIED)))
+			ok = 0, why = (struct reason){ 'W', 0, 0 };
+	}
 
 	for (int tries = 0; ok; tries++) {
+		struct reason r = { 'D', 0, 0 };
 		read(DISPLAY_TYPE, &type, 1);
-		if (FITS(type) && s.stock.size == STOCK_SIZE && s.stock.crc == STOCK_CRC && s.stock.valid == 0xAA) {
-			read(s.other + 64, RAM, STOCK_SIZE);
+		r.a = type;
+		if (FITS(type)) {
+			read(s.other + 64, RAM, STOCK_SIZE);             /* what counts is the program, not what its header says */
 			WATCHDOG = 255;
-			if (crc32(RAM, STOCK_SIZE) == STOCK_CRC)
+			if (s.stock.valid == 0xAA && crc32(RAM, STOCK_SIZE) == STOCK_CRC)
 				break;
+			r = (struct reason){ 'F', s.stock.size, 0 };
+			for (uint32_t i = 0, at = 0; at < STOCK_SIZE; i++, at += SECTOR)
+				if ((crc32(RAM + at, STOCK_SIZE - at < SECTOR ? STOCK_SIZE - at : SECTOR) & 255) != parts[i])
+					r.b |= 1 << i;
 		}
 		find(&s);
-		ok = tries < 5;
+		if (tries >= 5)
+			ok = 0, why = r;
 	}
 	if (!ok) {
-		if (mark(s.here + 2))                                /* the valid flag */
-			restart(BOOT_ROM);
-		/* This flash memory cannot be written? The clock must work anyway: start the other firmware from here, unchanged. */
+		static const char name[] = "miaomiaoce.c";             /* its beginning */
+		int marked = mark(s.here + 2), good = 0;             /* the valid flag */
 		uint32_t most = MAIN_START - RAM, size = s.stock.size < most ? s.stock.size : most;
-		for (int tries = 0; tries < 6; tries++) {
+
+		for (int tries = 0; !good && tries < 6; tries++) {
 			read(s.other + 64, RAM, size);
-			if (crc32(RAM, size) == s.stock.crc)
-				break;
+			WATCHDOG = 255;
+			good = crc32(RAM, size) == s.stock.crc;
 		}
-		restart(FROM_RAM);
+		if (!good && marked)
+			restart(BOOT_ROM);                               /* the boot loader decides */
+		for (uint8_t *p = RAM; good && p < RAM + size - 14; p++) {
+			int n = 0;
+			while (n < 12 && p[n] == name[n]) n++;
+			if (n == 12)
+				tell(p, 'x', &why);
+		}
+		restart(FROM_RAM);                                   /* also when this flash memory cannot be written: the clock must work */
 	}
 
-	for (const uint8_t *p = patches; ; ) {                   /* address and length in one word, bytes */
-		uint32_t w = p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24, n = w >> 18;
-		if (!n)
-			break;
-		uint8_t *to = RAM + (w & 0x3FFFF);
-		for (p += 4; n; n--) *to++ = *p++;
-	}
+	apply(patches);
 	*(volatile uint8_t *)SLOT_AT = s.own;                    /* wireless updates replace this program, never the stock firmware */
 	if (on_trial) {
 		*(volatile uint32_t *)TRIAL_AT = s.here + MARKS + CONFIRMED;
-		*(volatile uint8_t *)MARK_AT = 't';
+		((uint8_t *)NAME_AT)[1] = 't';
+	}
+	if (second || marks[CAREFUL] != NOT_YET) {
+		apply(careful);
+		if (second)
+			tell((uint8_t *)NAME_AT, on_trial ? 't' : 'L', &why);
 	}
 	restart(FROM_RAM);
 }

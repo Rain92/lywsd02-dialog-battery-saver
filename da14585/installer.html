@@ -90,10 +90,10 @@ pre { overflow-x: auto; font-size: 13px; user-select: text }
   </section>
   <section>
     <h2>If something goes wrong</h2>
-    <p>Xiaomi's software stays in the clock. The new one is only on trial until you have confirmed here that the clock works. Without that, the clock returns to Xiaomi's software by itself as soon as it restarts, for example when you take its batteries out for 10 seconds.</p>
+    <p>Xiaomi's software stays in the clock. The new one is only on trial until you have confirmed here that the clock works. Without that, the clock returns to Xiaomi's software when you take its batteries out for 10 seconds. It also does so by itself when the new software stops and does not run in a more careful variant either.</p>
     <p>You can also go back later: open this page again, connect the clock and choose "Back to Xiaomi's software".</p>
     <p>The display stands still after a change of batteries? Take them out once more, for 10 seconds. That can happen with Xiaomi's software as well.</p>
-    <p class="small">So far this has been tested with one clock and one computer (with Linux) only. You use it at your own risk.</p>
+    <p class="small">So far it runs on one clock, with the display type LN, installed from one computer (with Linux). On a second clock, with the type A1, version 13 did not run and the clock went back to Xiaomi's software by itself. You use it at your own risk.</p>
   </section>
   <details><summary>Technical log</summary><pre id="log"></pre></details>
   <p id="source" class="small">What was changed, what each change saves, and the source code: <a href="https://github.com/Rain92/lywsd02-dialog-battery-saver">project page on GitHub</a>. Something does not work? <a href="https://github.com/Rain92/lywsd02-dialog-battery-saver/issues">Report it there</a>, with the technical log.</p>
@@ -104,19 +104,24 @@ pre { overflow-x: auto; font-size: 13px; user-select: text }
 const PACKAGES = /*PACKAGES*/{ version: 0, plain: '', summer: '' }/**/;       // complete, with the header for the clock: from installer.py
 const UPDATE = 0xfef5, INFO = 0x180a, CLOCK = 'ebe0ccb0-7a0a-4b0c-8a1a-6ff2997da3a6';
 const TIME = 'ebe0ccb7-7a0a-4b0c-8a1a-6ff2997da3a6', BATTERY = 'ebe0ccc4-7a0a-4b0c-8a1a-6ff2997da3a6';
-const FIRMWARE = 0x2a26, HARDWARE = 0x2a27, MAKER = 0x2a29;                   // MAKER: "LL0014 changed", "Lt0014 changed" while on trial, "miaomiaoce.com" with Xiaomi's software
+const FIRMWARE = 0x2a26, HARDWARE = 0x2a27, MAKER = 0x2a29;                   // MAKER: which software is running, see said()
 const COMMAND = '8082caa8-41a6-4021-91c6-56f9b954cc34', PINS = '724249f0-5ec3-4b5f-8804-42345af08651', LENGTH = '9d84b9a3-000c-49d8-9183-855b673fda31';
 const DATA = '457871e8-d516-4ca1-9116-57d0b17b9cb2', STATUS = '5f78df94-798c-46f5-990a-b3eb6a065c88';
 const BEGIN = 0x13000002, END = 0xfe000000, RESTART = 0xfd000000, STARTED = 0x10, OK = 0x02, IN_USE = 0x15;
 const NEEDS = '1.1.2_0097', PATIENCE = 300;                                  // seconds until it gives up connecting
 const SIMULATED = ' So far this type has only been tried in a simulation, so look at the display closely before you keep the new software.';
+const FAILED = " On the first clock of this type version 13 did not run, and the clock went back to Xiaomi's software by itself. This version is more careful and says what is wrong.";
 const DISPLAYS = {                                                            // it fits these. since: the last version that changed something for this type
-  LN: { since: 12, note: '' }, A1: { since: 13, note: SIMULATED }, WF: { since: 14, note: SIMULATED }, W2: { since: 14, note: SIMULATED }, W3: { since: 14, note: SIMULATED } };
+  LN: { since: 12, note: '' }, A1: { since: 15, note: FAILED }, WF: { since: 14, note: SIMULATED }, W2: { since: 14, note: SIMULATED }, W3: { since: 14, note: SIMULATED } };
 
 const $ = id => document.getElementById(id), wait = ms => new Promise(r => setTimeout(r, Math.max(0, ms)));
 const number = (value, bytes) => Uint8Array.from({ length: bytes }, (_, i) => Math.floor(value / 256 ** i) % 256);
 const text = view => new TextDecoder().decode(view).replace(/\0.*$/s, '');
 const log = (...x) => $('log').append(new Date().toTimeString().slice(0, 8) + ' ' + x.join(' ') + '\n');
+const WHY = {                                                                  // the clock gave up the trial
+  C: 'The new software stopped twice, the second time in its more careful variant.', S: 'The clock restarted twice with the new software, the second time in its more careful variant.',
+  P: 'Its power was gone for a moment. If nobody took the batteries out, they are too weak: put in new ones and try again.', W: 'Its memory cannot be changed.',
+  F: 'The software in this clock is not quite the one that this page knows, although it has the same number.', D: 'Its display is of an unknown type.' };
 class Refused extends Error { constructor(code, what) { super(`${what}: the clock answers ${code}`); this.code = code; } }
 class Another extends Error { }                                               // another clock was chosen: from the beginning
 
@@ -146,7 +151,7 @@ function draw() {
 }
 
 /* ------------------------------------------------------------------------------------------------------- Bluetooth */
-let clock, most = 180, left = 0;                                              // bytes per packet (then 20 if the connection does not take that many), time of the last disconnection
+let clock, most = 180, left = 0, last = '';                                   // bytes per packet (then 20 if the connection does not take that many), time of the last disconnection, what the clock said as MAKER
 
 async function choose() {
   clock = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: 'LYWSD02' }], optionalServices: [UPDATE, INFO, CLOCK] });
@@ -183,15 +188,25 @@ async function connected(work, step) {
   }
 }
 
+/* In place of its manufacturer the clock says which software is running: "L", state (L confirmed, t on trial, x gave up), version, " changed" or " careful".
+ * Or why it did not run at first: a letter and two numbers of 21 bits, 6 bits in each character, see starter.c. now: the time of the clock */
+function said(maker, now) {
+  const [, state, version, why, code] = /^L([Ltx])(\d{4})(.)(.{7})$/.exec(maker) ?? [];
+  if (!state) return { version: 0, trial: false };
+  const x = [...code].reduce((x, c) => x * 64 + c.charCodeAt() - 48, 0), a = Math.floor(x / 2 ** 21), b = x % 2 ** 21;
+  const place = v => ((v >> 16 & 1 ? 0x7fc0000 : 0x7f00000) + (v & 0xffff) * 2).toString(16), before = (t, m) => `${(now % m - t + m) % m} s before`;
+  const more = { ' ': () => code, C: () => `C ${place(a)} from ${place(b)}, ${before((a >> 17) * 16 + (b >> 17), 256)}`, S: () => `S ${before(a * 2 ** 21 + b, 2 ** 32)}`, F: () => `F ${a} ${b.toString(16)}`, D: () => `D ${a.toString(16)}` };
+  return { version: state === 'x' ? 0 : Number(version), trial: state === 't', ...state === 'x' && { why }, says: more[why]?.() ?? why };
+}
 /* What the clock says about itself. The LYWSD02 with a Telink chip speaks the same language, but does not have this update service. */
 async function look() {
   await clock.gatt.getPrimaryService(UPDATE);
   const read = async (service, characteristic) => (await get(service, characteristic)).readValue();
-  const firmware = text(await read(INFO, FIRMWARE)), hardware = text(await read(INFO, HARDWARE)), mark = text(await read(INFO, MAKER)), battery = (await read(CLOCK, BATTERY)).getUint8(0);
+  const firmware = text(await read(INFO, FIRMWARE)), hardware = text(await read(INFO, HARDWARE)), maker = text(await read(INFO, MAKER)), battery = (await read(CLOCK, BATTERY)).getUint8(0);
   const t = await read(CLOCK, TIME), now = new Date();
   const off = t.getUint32(0, true) + (t.byteLength > 4 ? t.getInt8(4) * 3600 : 0) - Math.round(now / 1000) + now.getTimezoneOffset() * 60;
-  const found = { firmware, display: hardware.slice(-2), version: Number(/^L[Lt](\d{4}) /.exec(mark)?.[1] ?? 0), trial: mark[1] === 't', battery, off };
-  log(JSON.stringify({ ...found, hardware }));
+  const found = { firmware, display: hardware.slice(-2), ...said(maker, t.getUint32(0, true)), battery, off };
+  last = maker; log(JSON.stringify({ ...found, hardware }));
   return found;
 }
 
@@ -238,13 +253,13 @@ async function transfer(data, step, onlyBegin) {
 }
 /* -> what the clock says after the restart */
 async function send(step, onlyBegin) {
-  const lock = await navigator.wakeLock?.request('screen').catch(() => null);      // the phone stays on
+  const lock = await navigator.wakeLock?.request('screen').catch(() => null), before = last;      // the phone stays on
   try {
     await connected(() => transfer(PACKAGE, step, onlyBegin), step);
     for (let n = 1; ; n++) {                                                  // it restarts when the connection really ends. Asked too early, it is still the old one
       leave(); show('The clock restarts', 'This takes a few seconds.', true); await wait(6000);
       const found = await connected(look, 'The clock restarts');
-      if (n > 2 || (onlyBegin ? !found.version : found.trial)) return found;
+      if (n > 2 || (onlyBegin ? !found.version : found.trial || (found.why && last !== before))) return found;
     }
   } finally {
     lock?.release();
@@ -274,25 +289,36 @@ async function procedure() {
     const weak = found.battery < 15 ? `\nIts batteries are weak (${found.battery} %). It is better to change them first.` : '';
     if (await ask('This clock fits', `It has Xiaomi's software ${found.firmware} and the display type ${found.display}.${DISPLAYS[found.display].note} The installation takes about a minute.${weak}`, 'Install', 'Not now')) return back();
     found = await send('Installing');
-    if (!found.version) return ask("The clock runs Xiaomi's software", 'It has not accepted the new software and works as before.', 'Start again');
+    if (!found.version) return failed(found);
   }
   if (found.trial) {
     leave();                                                                  // the display works in another way while connected
     if (await ask('Look at the clock', 'The new software is running on trial. Wait until the minute changes. Does the clock show time and temperature clearly, as before?', 'Yes, keep it', 'No, go back')) return remove();
     found = await connected(setTime, 'Setting the time');
-    if (found.trial || !found.version) return ask('That did not work', 'The clock has not confirmed. Please try it again.', 'Try again');
+    if (!found.version) return failed(found);
+    if (found.trial) return ask('That did not work', 'The clock has not confirmed. Please try it again.', 'Try again');
     leave();
-    await ask('Done', "The new software is installed and the time is set. You can close this page.\nWant to go back some day? Open the page again and choose \"Back to Xiaomi's software\".", 'More');
+    const careful = found.says !== 'changed';
+    await withLog('Done', `The new software is installed and the time is set. You can close this page.\nWant to go back some day? Open the page again and choose "Back to Xiaomi's software".${careful ? `\nOn this clock the software stopped at first, so it runs in a more careful variant now. That needs a little more energy: about 2 years with one set of batteries. ${REPORT}` : ''}`, careful, 'More');
   }
   for (;;) {
     const slow = Math.abs(found.off) > 1 ? `It is ${Math.abs(found.off)} seconds ${found.off < 0 ? 'slow' : 'fast'}.` : 'Its time is right.', newer = found.version < DISPLAYS[found.display]?.since;
-    const what = await ask('This clock has the new software', `Version ${found.version}. ${slow}`, ...newer ? [`Install version ${PACKAGES.version}`] : [], 'Set the time', "Back to Xiaomi's software", 'Another clock') + (newer ? 0 : 1);
+    const what = await ask('This clock has the new software', `Version ${found.version}. ${slow}${/^[CS] /.test(found.says) ? ' The software has stopped once since the batteries were changed, and runs in its more careful variant now. ' + REPORT : ''}`, ...newer ? [`Install version ${PACKAGES.version}`] : [], 'Set the time', "Back to Xiaomi's software", 'Another clock') + (newer ? 0 : 1);
     if (what === 0) { await send('Installing'); return; }
     if (what === 1) found = await connected(setTime, 'Setting the time');
     if (what === 2) return remove();
     if (what === 3) return back();
   }
 }
+const REPORT = 'Please report it with the technical log below, then it can be improved.';
+/* A message that belongs with the technical log: shows it and copies it on request */
+async function withLog(step, more, needed, label) {
+  if (!needed) return ask(step, more, label);
+  $('log').parentElement.open = true;
+  while (await ask(step, more, label, 'Copy the log'))
+    more = await navigator.clipboard.writeText($('log').textContent).then(() => 'The technical log has been copied. You can paste it into your report.', () => 'Please mark the technical log below and copy it.');
+}
+const failed = found => withLog("The clock runs Xiaomi's software", `It works as before, nothing is damaged. ${WHY[found.why] ?? 'It has not started the new software. Take its batteries out for 10 seconds, put them back in and start again.'} ${REPORT}`, true, 'Start again');
 async function remove() {
   const found = await send("Back to Xiaomi's software", true); leave();
   await ask(found.version ? 'That did not work' : "The clock has Xiaomi's software again", found.version ? 'The new software is still running. Please try it again.' : 'It works as it did before the installation.', found.version ? 'Try again' : 'Start again');
@@ -308,6 +334,8 @@ const central = () => {                                                       //
 const PACKAGE = Uint8Array.from(atob(central() ? PACKAGES.summer : PACKAGES.plain), c => c.charCodeAt());
 $('summer').textContent = central() ? 'Summer and winter time change by themselves.' : 'As before, summer time does not change by itself: set the time here or in Xiaomi\'s app.';
 draw(); setInterval(draw, 1000);
+const browser = navigator.userAgentData;
+log(`page with version ${PACKAGES.version},`, browser ? [browser.platform, ...browser.brands.filter(b => !/not/i.test(b.brand)).map(b => `${b.brand} ${b.version}`)].join(', ') : 'unknown browser');
 
 (async () => {
   if (!navigator.bluetooth) return show('This browser cannot use Bluetooth', /Linux(?!.*Android)/.test(navigator.userAgent) && window.chrome ?

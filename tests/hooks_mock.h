@@ -39,6 +39,7 @@ void send_content(void *);
 void display_reset(void);
 void display_power(void);
 uint8_t timer_start(uint32_t, void (*)(void));
+void stock_restart(void);
 void timer_cancel(uint8_t);
 int task_state(int);
 int set_adv_data(const uint8_t *, int, const uint8_t *, int);

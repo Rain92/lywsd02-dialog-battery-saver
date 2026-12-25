@@ -13,12 +13,12 @@ that can only go wrong when slot 2 is valid but not started: the receiver would 
 the version and time stamp of the stock firmware, and the receiver refuses to replace an image by the same one.
 Needs a computer with Bluetooth and `pip install bleak`.
 """
-import asyncio, struct, sys, time, zlib
+import asyncio, re, struct, sys, time, zlib
 from bleak import BleakClient, BleakScanner
 from bleak.exc import BleakError
 
 MIBEACON = "0000fe95-0000-1000-8000-00805f9b34fb"
-SOFTWARE, HARDWARE = "00002a28-0000-1000-8000-00805f9b34fb", "00002a27-0000-1000-8000-00805f9b34fb"
+SOFTWARE, HARDWARE, MAKER = "00002a28-0000-1000-8000-00805f9b34fb", "00002a27-0000-1000-8000-00805f9b34fb", "00002a29-0000-1000-8000-00805f9b34fb"
 MEM_DEV, GPIO_MAP, PATCH_LEN = "8082caa8-41a6-4021-91c6-56f9b954cc34", "724249f0-5ec3-4b5f-8804-42345af08651", "9d84b9a3-000c-49d8-9183-855b673fda31"
 PATCH_DATA, STATUS = "457871e8-d516-4ca1-9116-57d0b17b9cb2", "5f78df94-798c-46f5-990a-b3eb6a065c88"
 SLOT2, END, RESTART = 0x13000002, 0xFE000000, 0xFD000000            # commands: update slot 2 in the flash memory, ...
@@ -44,6 +44,24 @@ def package(code):
     for b in data:
         x ^= b
     return data + bytes([x])
+
+
+def said(maker):
+    """What the clock says in place of its manufacturer -> state (stock, confirmed, on trial, gave up), version, why it did not
+    run at first or gave up. That is a letter and two numbers of 21 bits, 6 bits in each character, see starter.c"""
+    m = re.fullmatch(rb"L([Ltx])(\d{4})(.)(.{7})", maker.rstrip(b"\0"), re.S)
+    if not m:
+        return "stock", 0, ""
+    state, version, why, code = {b"L": "confirmed", b"t": "on trial", b"x": "gave up"}[m[1]], int(m[2]), m[3].decode("latin1"), m[4]
+    if why == " ":
+        return state, version, code.decode("latin1")
+    x = 0
+    for c in code:
+        x = x << 6 | c - 48 & 63
+    a, b = x >> 21, x & 0x1FFFFF
+    place = lambda v: f"{(0x7FC0000 if v >> 16 & 1 else 0x7F00000) + (v & 0xFFFF) * 2:08x}"
+    return state, version, {"C": f"C crashed at {place(a)}, called from {place(b)}, second {a >> 17 << 4 | b >> 17} of 256", "S": f"S restarted at {a << 21 | b}", "P": "P power was gone",
+                            "F": f"F other firmware, {a} bytes, blocks {b:x} differ", "D": f"D display {a:02x}", "W": "W flash memory cannot be written"}.get(why, why)
 
 
 async def talk(device, data, progress, only_start=False):
@@ -150,7 +168,13 @@ async def main(argv):
     if not found:
         raise SystemExit("It has not been heard since. Does its display show the right time?")
     if found[address][1] == remove:
-        raise SystemExit(f"The {'changed' if remove else 'stock'} firmware is running, this did not work.{HINT}")
+        why = ""
+        try:
+            async with BleakClient(found[address][0], timeout=60) as c:
+                why = said(bytes(await c.read_gatt_char(MAKER)))[2]
+        except Exception as e:
+            print(f"cannot ask the clock why ({type(e).__name__})")
+        raise SystemExit(f"The {'changed' if remove else 'stock'} firmware is running, this did not work.{' The clock says: ' + why if why else HINT}")
     print(time.strftime("%H:%M:%S"), f"The {'stock' if remove else 'new'} firmware is running.")
 
 

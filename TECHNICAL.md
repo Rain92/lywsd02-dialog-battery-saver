@@ -10,7 +10,7 @@ What was changed and what each change saves is in the [README](README.md). This 
 ## How it works
 Xiaomi's firmware has two places for its program in the flash memory (slots). From the factory one of them is free. The boot loader starts the program with the higher number if its checksum is right, otherwise the other one.
 
-This project is not a new firmware but a set of small changes to Xiaomi's, about 2.3 kB. They are written in C (`da14585/hooks.c`), compiled into the space of the debug texts, and `da14585/patch.py` leads the original there in about 30 places. It checks every original byte before it replaces it.
+This project is not a new firmware but a set of small changes to Xiaomi's, about 2.4 kB. They are written in C (`da14585/hooks.c`), compiled into the space of the debug texts, and `da14585/patch.py` leads the original there in about 35 places. It checks every original byte before it replaces it.
 Xiaomi's program in slot 1 is never touched and starts again when slot 2 is removed or damaged. The radio settings, the one-time memory and the Bluetooth address stay as they are.
 
 | | Xiaomi's firmware | changed |
@@ -64,7 +64,7 @@ Clocks were built with several displays that look the same. The type is in the u
 | Type | Number | Pins and commands | Segments | In the original | Fits |
 |---|---|---|---|---|---|
 | LN | 1 | its own | its own | 1.5 s per picture | yes |
-| A1 | 6 | its own | its own | 1.5 s per picture | since version 13 |
+| A1 | 6 | its own | its own | 1.5 s per picture | in the simulation, see below |
 | WF, W2, W3 | 0, 2, 3 | as LN | the same for these three, not as LN | 2.5 s per picture; a full refresh shows the picture inverted first and takes 8.5 s. The three differ only in the voltage tables for the ink | since version 14 |
 | W4, W5, A2, A3, A4, W6 | 4, 5, 7, 8, 9, 10 | – | – | only the names are there, nothing is ever sent to the display. A clock with one of these must have another version of Xiaomi's firmware | no |
 
@@ -87,7 +87,10 @@ The last line comes from a simulation of two hours with values as in a room and 
 
 - **LN** is the type of the clock that was measured. All changes to the display are for this type.
 - **The others** keep Xiaomi's drivers, the changed program only calls them once a minute, with fresh values. Transmissions, sensor, time chip and flash memory are the same as with LN.
-  **Not tried on a real clock yet**, only in the emulator: `tests/test_days.py` lets Xiaomi's drivers and the changes run for hours, with a model of each display at the pins above, and compares the picture of every minute.
+  **None of them has run on a real clock yet**, only in the emulator: `tests/test_days.py` lets Xiaomi's drivers and the changes run for hours, with a model of each display at the pins above, and compares the picture of every minute.
+- **A1 on a real clock:** the first attempt, with version 13, failed. The clock was back at Xiaomi's firmware 9 s after the transfer. The simulation shows no reason for it: in the first seconds the display gets the same commands at the same times as from the original. Therefore a program that fails on trial now says
+  where, and starts once more without the changes that could depend on the single clock, see [Installation page and trial](#installation-page-and-trial).
+- **Waiting for A1:** Xiaomi's driver waits for the display without end, so until the watchdog restarts the clock after 2 s. Since version 15 it gives up after about 3 s and goes on.
 - **The full refresh** of these drivers repeats the last picture. A1 gets the new one 2 s later. WF, W2 and W3 would show the old time for a whole minute that way, so they get the new picture first, like in the original.
 - **After every wake-up** the program has to set the pins again. The pin that is the reset of A1 is the clock of the others and has to stay low there. A program made only for LN would hold A1 in reset for good, so the type is checked twice: by the page before it writes anything, and by `starter.c` at every start.
 - **The remaining six** are refused by the page, and `starter.c` starts Xiaomi's firmware on them.
@@ -154,12 +157,24 @@ Needed: `arm-none-eabi-gcc`, Python 3 (for the installation page also `pip insta
 `docs/index.html` is a single file that loads nothing from elsewhere. It uses Web Bluetooth: Chrome or Edge on Android, Windows, macOS, ChromeOS; Linux needs `chrome://flags/#enable-experimental-web-platform-features`. On a computer it also works when you save the file and open it from the disk.
 
 - **Which clocks:** the page looks at the name, the update service, the firmware version and the display type before it writes anything. Whether Xiaomi's app offers 1.1.2_0097 to clocks with an older version is not known. It fits all types that this firmware can draw on, see [Displays](#displays).
-- **Without Xiaomi's code:** the page contains only the changes and a small program that applies them (`patch.py --starter`, `da14585/starter.c`), less than 4 kB. That goes into the free slot instead of a complete program. At every start it reads Xiaomi's program from the other slot into RAM, checks it, changes it there and starts it like the boot loader does.
+- **Without Xiaomi's code:** the page contains only the changes and a small program that applies them (`patch.py --starter`, `da14585/starter.c`), about 4.5 kB. That goes into the free slot instead of a complete program. At every start it reads Xiaomi's program from the other slot into RAM, checks it, changes it there and starts it like the boot loader does.
   The transfer takes about 10 seconds; a start takes as long as with a complete program (measured: 1.2 s until the firmware runs).
-- **On trial:** the first start leaves a note in the flash memory. The installation stays only when a phone has set the time after that, as the page does when somebody has confirmed that the clock works. If the clock starts again without it, because it hangs or its batteries were out, the program makes itself invalid and Xiaomi's firmware starts.
-  The same happens when display, version or checksum are not as expected. If the flash memory cannot be written, it starts Xiaomi's firmware from RAM.
+- **On trial:** the first start leaves a note in the flash memory. The installation stays only when a phone has set the time after that, as the page does when somebody has confirmed that the clock works. If the clock starts again without it because its batteries were out, the program makes itself invalid and Xiaomi's firmware starts.
+  The same happens when display or program are not as expected. If the flash memory cannot be written, it starts Xiaomi's firmware from RAM.
+- **When the program stops on trial**, because it hangs, fails or is restarted in another way, it starts once more in a careful variant. That sets the pins after every wake-up as slowly as Xiaomi's firmware (2 ms longer) and never sends the flash memory to sleep. It needs about 3.5 µA more (calculated): about 2 years with a set of batteries.
+  If a phone confirms this variant, the clock keeps it. If it stops as well, Xiaomi's firmware starts. When a confirmed program hangs or fails some day, the clock runs in the careful variant until its next start.
+- **The reason** stands in the manufacturer name in place of `changed`, until the next start: a letter and two numbers of 21 bits, 6 bits in each character. The page and `update.py` translate it.
+
+  | | what happened | numbers |
+  |---|---|---|
+  | `C` | the program hung (watchdog) or failed | address, called from, and when: the clock's seconds modulo 256 |
+  | `S` | it was restarted without going through the two | the last second that it counted |
+  | `P` | the power was gone | |
+  | `F` | the other slot has another program | its size, and one bit for each 4 kB that differ from 1.1.2_0097 |
+  | `D` | unknown display | type |
+  | `W` | the flash memory cannot be written | |
 - **Disturbed readings**, for example with weak batteries: the program repeats them, and writes only when it is certain which slot it is in. The tests falsify each of its short readings, one after the other, and start twice each time: Xiaomi's firmware is never touched, and a confirmed installation stays.
-- **Which firmware is running:** the manufacturer name (characteristic 0x2A29) is `LL0014 changed`, `Lt0014 changed` on trial, `miaomiaoce.com` with Xiaomi's firmware.
+- **Which firmware is running:** the manufacturer name (characteristic 0x2A29) is `LL0015 changed` or `LL0015 careful`, with `Lt` on trial. It is `miaomiaoce.com` with Xiaomi's firmware, or `Lx0015` with a reason when that has just taken over.
 - **Done with a real clock** (display LN), in Chromium on Linux: installed (16 to 33 s from the click to the question whether the display is right, one minute until everything is done), confirmed, back to Xiaomi's firmware, power off during the trial, both versions (with and without summer time), whole flash memory compared each time.
 
 ## Wireless update

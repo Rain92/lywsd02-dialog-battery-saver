@@ -76,6 +76,7 @@ enum { D_BLINK = 8, D_HOUR = 15, D_MIN = 16, D_SEC = 17, D_FULL = 18, D_BUSY = 2
 #define AIR_HEADER   (*(volatile uint16_t *)0x07FD601A)   /* its type (low 4 bits), address type, length */
 #define KIND         (*(volatile uint8_t *)0x07FD1A4C)    /* of display: 0 = WF, 1 = LN, 2 = W2, 3 = W3, 6 = A1 */
 #define DISPLAY_BUSY (!(R16(0x50003000) & 0x80))          /* P0_7; for LN the stock firmware never reads it */
+#define WATCHDOG     R16(0x50003100)                      /* x 10 ms until it restarts the clock */
 
 #define FN(type, addr) ((type)((addr) | 1))
 #define unpack_time   FN(void (*)(uint32_t, volatile struct tm8 *), 0x07FC9026)
@@ -100,11 +101,12 @@ enum { D_BLINK = 8, D_HOUR = 15, D_MIN = 16, D_SEC = 17, D_FULL = 18, D_BUSY = 2
 #define flash_wake    FN(void (*)(void), 0x07FC1C22)
 #define flash_sleep   FN(void (*)(int), 0x07FC4E12)
 #define flash_bus_off FN(void (*)(void), 0x07FC18C8)
-#define VERSION_MARK  ((volatile uint8_t *)0x07FC3F68)      /* "LL0014", from patch.py; "Lt0014" on trial */
+#define VERSION_MARK  ((volatile uint8_t *)0x07FC3F68)      /* "LL0015", from patch.py; "Lt0015" on trial */
 #define flash_init    FN(void (*)(void), 0x07FC4D0A)
 #define flash_write   FN(int (*)(const void *, uint32_t, uint32_t), 0x07FC1B9C)
 #define stock_pads    FN(void (*)(void), 0x07FCA488)
 #define divide        FN(int (*)(int, int), 0x07F1DFE4)
+#define stock_restart FN(void (*)(void), 0x07FC0584)      /* what the watchdog does: a restart from the beginning */
 #endif
 
 /* Displays whose full refresh repeats the last picture: WF, W2 and W3 need an update before it, see draw() */
@@ -119,7 +121,7 @@ static struct {
 	void (*next)(void);      /* display_wait(): what follows */
 	uint16_t shown;          /* hour and minute on the display */
 	uint8_t step;            /* seconds until the next heartbeat */
-	uint8_t want_sync, draw_waits, mute, flash_awake, running;
+	uint8_t want_sync, draw_waits, mute, running;
 	uint8_t refresh[3];      /* how long the display takes with WHITE_FRAMES, x 10 ms, learned */
 	uint8_t less;            /* so much less this time: frames left out */
 	uint8_t kind, learn, polls, polls_left, tries;
@@ -134,9 +136,12 @@ static struct {
 #if RTC_PPM_X10
 	int32_t rtc_error;       /* of the time chip since the last correction, x 0.1 us */
 #endif
-} s IN(d.state) = { .shown = NOTHING, .step = 1, .flash_awake = 1,
+} s IN(d.state) = { .shown = NOTHING, .step = 1,
                  .open = 10,
                  .refresh = { TICKS(WHITE_FRAMES + BLACK_FRAMES), TICKS(WHITE_FRAMES), TICKS(BLACK_FRAMES) } };
+
+/* Does the flash memory chip have to be sent to sleep? The careful variant of starter.c keeps this at 0. */
+uint8_t flash_awake IN(f.awake) = 1;
 
 /* Set by starter.c after an installation: where in the flash memory to confirm it. */
 uint32_t trial IN(f.trial);
@@ -145,6 +150,13 @@ void epd_send(uint32_t is_data, uint32_t byte);
 
 static int connected(void) { return task_state(4) == 3; }
 static uint32_t now(void) { return DISP[D_HOUR] << 8 | DISP[D_MIN]; }
+
+/* The clock lives on this timer. None free: start from the beginning, like the stock firmware. */
+IN(d) __attribute__((noinline)) static void later(uint32_t ticks, void (*then)(void))
+{
+	if (!(CLOCK->timer = timer_start(ticks, then)))
+		stock_restart();
+}
 
 /* ------------------------------------------------------------------ once a minute */
 static int easy_to_connect(void)
@@ -202,7 +214,7 @@ IN(f) void correct_rtc(void)
 
 	rtc_sync();                       /* reads the chip */
 	if (c->t.now != before + 1 && --s.rtc_polls) {
-		c->timer = timer_start(1, correct_rtc);
+		later(1, correct_rtc);
 		return;
 	}
 #if RTC_PPM_X10
@@ -222,7 +234,7 @@ IN(f) void correct_rtc(void)
 		rtc_sync();
 	}
 	s.step = 60 - c->t.sec;
-	c->timer = timer_start(s.step * 100, heartbeat);
+	later(s.step * 100, heartbeat);
 }
 
 IN(f) __attribute__((noinline)) static int rtc_step_due(void)
@@ -291,20 +303,20 @@ IN(f) void heartbeat(void)
 #endif
 	}
 	/* The stock firmware leaves the flash memory chip in standby for good: 2.9 uA */
-	if (s.flash_awake && !connected()) {
+	if (flash_awake && !connected()) {
 		flash_sleep(0);
 		flash_bus_off();
-		s.flash_awake = 0;
+		flash_awake = 0;
 	}
 #if RTC_STEPS
 	if (!s.step) {
 		rtc_sync();
 		s.rtc_polls = 250;
-		c->timer = timer_start(1, correct_rtc);
+		later(1, correct_rtc);
 		return;
 	}
 #endif
-	c->timer = timer_start(s.step * 100, heartbeat);
+	later(s.step * 100, heartbeat);
 }
 
 /* In place of the "connected" debug text: leave the long pause, take the exact time from the RTC. */
@@ -316,13 +328,13 @@ IN(a) void on_connect(void)
 	else
 		rtc_sync();
 	s.step = 1;
-	CLOCK->timer = timer_start(100, heartbeat);
+	later(100, heartbeat);
 }
 
 /* Every access to the flash memory starts here. */
 IN(a) void on_flash_wake(void)
 {
-	s.flash_awake = 1;
+	flash_awake = 1;
 	flash_wake();
 }
 
@@ -574,6 +586,25 @@ IN(d) void pads(void)
 		set_type();
 #endif
 	}
+}
+
+/* In place of what the stock firmware does when the program hangs (watchdog) or fails: a note for starter.c, then the
+ * restart. frame: the registers at that moment. NOTE_AT: a text that nobody needs any more, the next start loads it again. */
+IN(f) void on_crash(const uint32_t *frame)
+{
+	volatile uint32_t *note = (volatile uint32_t *)NOTE_AT;
+
+	note[1] = frame[6];               /* here it was */
+	note[2] = frame[5];               /* called from there */
+	note[0] = NOTE;
+	stock_restart();
+}
+
+/* A1: the stock firmware waits for the display without end, so until the watchdog restarts the clock. Here for some seconds. */
+IN(f) void a1_ready(void)
+{
+	for (uint32_t n = 3000000; DISPLAY_BUSY && n; n--)
+		WATCHDOG = 200;
 }
 
 /* LN: 9 bits to the display, the first says "data". The stock routine needs 0.3 ms for this. */
