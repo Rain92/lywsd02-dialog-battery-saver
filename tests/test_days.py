@@ -143,7 +143,7 @@ def scene(patched, kind, hours, seed):
     per = lambda d, half: [len([1 for m, _ in ups(d) if (m % 30 == 0) == half]) / max(1, len({int(start + t) // 60 for t, w, *_ in d.log if (int(start + t) // 60 % 30 == 0) == half})) for _ in (0,)][0]
     check(per(db, False) == 1 and per(db, True) <= per(da, True) - 2 + (kind is LN and per(da, True) < 3), f"one update per minute; minutes 0 and 30 with full refresh: {per(da, True):.0f} -> {per(db, True):.0f} updates")
     check(b.glitches == 0 and {int(start + t) // 60 % 60 for t, w, *_ in db.log if w == "reset"} <= ({0, 30} if kind is A1 else set(range(60))), f"select, clock and reset line do not move at {b.wakes} wake-ups (original: {a.wakes})")
-    check(pb[-1] <= pa[-1], f"charge pump on for {pa[-1] / minutes * 60 / 60:.2f} -> {pb[-1] / minutes:.2f} s per minute, with a display that needs {db.takes} s")
+    check(pb[-1] <= pa[-1], f"charge pump on for {pa[-1] / minutes * 60 / 60:.2f} -> {pb[-1] / minutes:.2f} s per minute, with values that change every minute and a display that needs {db.takes} s")
     if hours > 2:
         c, d, w, p = day_of(patched, hours * 3600, phones); check(not w, f"{len(p) - 1} minutes, {len(phones) // 2} times with a phone connected: every picture right{' ' + str(w[:3]) if w else ''}"); check(c.glitches == 0, "   lines do not move at wake-ups")
     return out

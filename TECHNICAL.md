@@ -59,7 +59,16 @@ The remaining current:
 While a phone is connected the clock needs about 180 µA.
 
 ## Displays
-Clocks were built with several displays. The type is in the upper half of the byte at 0x38401 of the flash memory and at the end of the hardware name (characteristic 0x2A27, for example `F2_LN`). Xiaomi's program knows eleven types, but draws only on five of them: WF, W2 and W3 with one driver, LN and A1 with one each.
+Clocks were built with several displays that look the same. The type is in the upper half of the byte at 0x38401 of the flash memory and at the end of the hardware name (characteristic 0x2A27, for example `F2_LN`). Xiaomi's program knows eleven, but draws on five of them:
+
+| Type | Number | Pins and commands | Segments | In the original | Fits |
+|---|---|---|---|---|---|
+| LN | 1 | its own | its own | 1.5 s per picture | yes |
+| WF, W2, W3 | 0, 2, 3 | as LN | the same for these three, not as LN | 2.5 s per picture; a full refresh shows the picture inverted first and takes 8.5 s. The three differ only in the voltage tables for the ink | no |
+| A1 | 6 | its own | its own | 1.5 s per picture | since version 13 |
+| W4, W5, A2, A3, A4, W6 | 4, 5, 7, 8, 9, 10 | – | – | only the names are there, nothing is ever sent to the display | no |
+
+Found by running the original with each type in the emulator. What the letters stand for is not known.
 
 | | LN | A1 |
 |---|---|---|
@@ -70,15 +79,15 @@ Clocks were built with several displays. The type is in the upper half of the by
 | P2_4 | clock | reset |
 | P0_7 | ready | ready |
 | driver in the original | from 0x07FCB144 | from 0x07FCC318 |
-| pump on per minute, original and changed | 2.9 and 1.5 s | 2.9 and 1.7 s |
+| pump on per minute, original and changed | 1.9 and 1.4 s | 1.9 and 1.7 s |
 
-The last line comes from a simulation with a display that needs 1.2 s per picture.
+The last line comes from a simulation of two hours with values as in a room and a display that needs 1.2 s per picture.
 
 - **LN** is the type of the clock that was measured. All changes to the display are for this type.
 - **A1** keeps Xiaomi's driver, which already switches the display off by itself, 1.5 s after a picture. Different from the original are only: one picture per minute with fresh values, and two instead of four pictures at a full refresh (the last one with the strong waveform, then the new one). Transmissions, sensor, time chip and flash memory are the same as with LN.
   **Not tried on a real clock yet**, only in the emulator: `tests/test_days.py` lets Xiaomi's driver and the changes run for hours, with a model of the display at the pins above, and compares the picture of every minute.
 - **After every wake-up** the program has to set the pins again. The pin that is the reset of A1 is the clock of LN and has to stay low there. A program made only for LN would hold A1 in reset for good, so the type is checked twice: by the page before it writes anything, and by `starter.c` at every start.
-- **The other types** are refused by the page, and `starter.c` starts Xiaomi's firmware on them.
+- **The other types** are refused by the page, and `starter.c` starts Xiaomi's firmware on them. WF, W2 and W3 use the pins of LN, but their full refresh shows the last picture and not the new one, so `draw()` would have to send the new minute afterwards.
 
 ## Receivers
 The packets are the same unencrypted MiBeacon format as before, with the combined object 0x100D that Home Assistant, ESPHome and others know. Every transmission has a new counter, so that receivers do not drop it as a repetition.

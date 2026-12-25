@@ -99,4 +99,8 @@ So far with **one clock** (display LN) and **one computer** (Linux). There it wa
 - `da14585/` the changes (C) and the programs that build and install them, `docs/` the installation page, `rig/` measuring and emergency access with wires, `tests/` the tests.
 - There is no Xiaomi code in this repository. The installation page sends only the changes; the clock applies them to the copy of Xiaomi's software that it already has.
 
+## License
+
+[MIT](LICENSE): use, change and share it as you like. That covers what is in this repository, not Xiaomi's software.
+
 This is a private project and has nothing to do with Xiaomi.

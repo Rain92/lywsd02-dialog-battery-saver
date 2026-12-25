@@ -111,7 +111,7 @@ const BEGIN = 0x13000002, END = 0xfe000000, RESTART = 0xfd000000, STARTED = 0x10
 const NEEDS = '1.1.2_0097', PATIENCE = 300;                                  // seconds until it gives up connecting
 const DISPLAYS = {                                                            // it fits these. since: the last version that changed something for this type
   LN: { since: 12, note: '' },
-  A1: { since: 13, note: ' Its display is of the type A1. So far that has only been tried in a simulation, so look at it closely before you keep the new software.' } };
+  A1: { since: 13, note: ' So far this type has only been tried in a simulation, so look at the display closely before you keep the new software.' } };
 
 const $ = id => document.getElementById(id), wait = ms => new Promise(r => setTimeout(r, Math.max(0, ms)));
 const number = (value, bytes) => Uint8Array.from({ length: bytes }, (_, i) => Math.floor(value / 256 ** i) % 256);
@@ -272,7 +272,7 @@ async function procedure() {
     if (found.firmware !== NEEDS) return ask('This clock has another software version', `It has ${found.firmware}, but the new software only fits ${NEEDS}. If Xiaomi's app offers an update for the clock, install that and come back. Nothing has been changed.`, 'Start again').then(back);
     if (!(found.display in DISPLAYS)) return ask('This clock has another display', `The new software only fits the display types ${Object.keys(DISPLAYS).join(' and ')}, this clock has the type ${found.display}. Nothing has been changed.`, 'Start again').then(back);
     const weak = found.battery < 15 ? `\nIts batteries are weak (${found.battery} %). It is better to change them first.` : '';
-    if (await ask('This clock fits', `It has Xiaomi's software ${found.firmware}.${DISPLAYS[found.display].note} The installation takes about a minute.${weak}`, 'Install', 'Not now')) return back();
+    if (await ask('This clock fits', `It has Xiaomi's software ${found.firmware} and the display type ${found.display}.${DISPLAYS[found.display].note} The installation takes about a minute.${weak}`, 'Install', 'Not now')) return back();
     found = await send('Installing');
     if (!found.version) return ask("The clock runs Xiaomi's software", 'It has not accepted the new software and works as before.', 'Start again');
   }
