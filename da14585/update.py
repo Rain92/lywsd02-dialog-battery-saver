@@ -61,9 +61,9 @@ async def talk(device, data, progress, only_start=False):
         version = bytes(await c.read_gatt_char(SOFTWARE))
         if VERSION not in version:
             raise Refused(f"the image belongs to firmware 1.1.2_0097, this clock says {version!r}")
-        name = bytes(await c.read_gatt_char(HARDWARE))              # for example F2_LN. Others: WF W2 W3 W4 W5 W6 A2 A3 A4
-        if not only_start and not name.endswith((b"LN", b"A1")):
-            raise Refused(f"the changes are made for the displays LN and A1, this clock says {name!r}")
+        name = bytes(await c.read_gatt_char(HARDWARE))              # for example F2_LN. Others: W4 W5 W6 A2 A3 A4, on which Xiaomi's program never draws
+        if not only_start and name[-2:] not in (b"LN", b"A1", b"WF", b"W2", b"W3"):
+            raise Refused(f"the changes are made for the displays LN, A1, WF, W2 and W3, this clock says {name!r}")
         await c.start_notify(STATUS, lambda _, x: status.put_nowait(bytes(x)))
         await c.write_gatt_char(MEM_DEV, struct.pack("<I", SLOT2), response=True)
         await expect(STARTED, "start")

@@ -73,7 +73,7 @@ pre { overflow-x: auto; font-size: 13px; user-select: text }
   <section>
     <h2>What changes</h2>
     <div class="bars"><div style="--months: 10">10 months</div><div style="--months: 34">about 34 months</div></div>
-    <p class="small">Calculated from the power consumption measured with the display type LN, not yet tried out for that long. With the type A1 it can be a little less.</p>
+    <p class="small">Calculated from the power consumption measured with the display type LN, not yet tried out for that long. With the other types it can be a little less.</p>
     <ul>
       <li>The clock sends its values every 10 seconds instead of every second. Home Assistant reads them as before, apps can take a few seconds longer to find the clock.</li>
       <li>The display looks the same as before and still changes every minute. With the display type LN it also goes on working with weaker batteries.</li>
@@ -85,7 +85,7 @@ pre { overflow-x: auto; font-size: 13px; user-select: text }
     <ul>
       <li>An Android phone or a computer with Bluetooth, and the browser Chrome or Edge. iPhones and iPads do not work, Apple's browsers cannot use Bluetooth.</li>
       <li>The clock next to the phone or computer.</li>
-      <li>The older clock with the software version 1.1.2_0097 and a display of the type LN or A1. They look the same, the page tells you which one it is.</li>
+      <li>The older clock with the software version 1.1.2_0097 and a display of the type LN, A1, WF, W2 or W3. They look the same, the page tells you which one it is.</li>
     </ul>
   </section>
   <section>
@@ -104,14 +104,14 @@ pre { overflow-x: auto; font-size: 13px; user-select: text }
 const PACKAGES = /*PACKAGES*/{ version: 0, plain: '', summer: '' }/**/;       // complete, with the header for the clock: from installer.py
 const UPDATE = 0xfef5, INFO = 0x180a, CLOCK = 'ebe0ccb0-7a0a-4b0c-8a1a-6ff2997da3a6';
 const TIME = 'ebe0ccb7-7a0a-4b0c-8a1a-6ff2997da3a6', BATTERY = 'ebe0ccc4-7a0a-4b0c-8a1a-6ff2997da3a6';
-const FIRMWARE = 0x2a26, HARDWARE = 0x2a27, MAKER = 0x2a29;                   // MAKER: "LL0013 changed", "Lt0013 changed" while on trial, "miaomiaoce.com" with Xiaomi's software
+const FIRMWARE = 0x2a26, HARDWARE = 0x2a27, MAKER = 0x2a29;                   // MAKER: "LL0014 changed", "Lt0014 changed" while on trial, "miaomiaoce.com" with Xiaomi's software
 const COMMAND = '8082caa8-41a6-4021-91c6-56f9b954cc34', PINS = '724249f0-5ec3-4b5f-8804-42345af08651', LENGTH = '9d84b9a3-000c-49d8-9183-855b673fda31';
 const DATA = '457871e8-d516-4ca1-9116-57d0b17b9cb2', STATUS = '5f78df94-798c-46f5-990a-b3eb6a065c88';
 const BEGIN = 0x13000002, END = 0xfe000000, RESTART = 0xfd000000, STARTED = 0x10, OK = 0x02, IN_USE = 0x15;
 const NEEDS = '1.1.2_0097', PATIENCE = 300;                                  // seconds until it gives up connecting
+const SIMULATED = ' So far this type has only been tried in a simulation, so look at the display closely before you keep the new software.';
 const DISPLAYS = {                                                            // it fits these. since: the last version that changed something for this type
-  LN: { since: 12, note: '' },
-  A1: { since: 13, note: ' So far this type has only been tried in a simulation, so look at the display closely before you keep the new software.' } };
+  LN: { since: 12, note: '' }, A1: { since: 13, note: SIMULATED }, WF: { since: 14, note: SIMULATED }, W2: { since: 14, note: SIMULATED }, W3: { since: 14, note: SIMULATED } };
 
 const $ = id => document.getElementById(id), wait = ms => new Promise(r => setTimeout(r, Math.max(0, ms)));
 const number = (value, bytes) => Uint8Array.from({ length: bytes }, (_, i) => Math.floor(value / 256 ** i) % 256);
@@ -270,7 +270,7 @@ async function procedure() {
   let found = await connected(look, 'Connecting to the clock');
   if (!found.version) {
     if (found.firmware !== NEEDS) return ask('This clock has another software version', `It has ${found.firmware}, but the new software only fits ${NEEDS}. If Xiaomi's app offers an update for the clock, install that and come back. Nothing has been changed.`, 'Start again').then(back);
-    if (!(found.display in DISPLAYS)) return ask('This clock has another display', `The new software only fits the display types ${Object.keys(DISPLAYS).join(' and ')}, this clock has the type ${found.display}. Nothing has been changed.`, 'Start again').then(back);
+    if (!(found.display in DISPLAYS)) return ask('This clock has another display', `The new software only fits the display types ${new Intl.ListFormat('en-GB').format(Object.keys(DISPLAYS))}, this clock has the type ${found.display}. Nothing has been changed.`, 'Start again').then(back);
     const weak = found.battery < 15 ? `\nIts batteries are weak (${found.battery} %). It is better to change them first.` : '';
     if (await ask('This clock fits', `It has Xiaomi's software ${found.firmware} and the display type ${found.display}.${DISPLAYS[found.display].note} The installation takes about a minute.${weak}`, 'Install', 'Not now')) return back();
     found = await send('Installing');

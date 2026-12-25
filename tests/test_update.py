@@ -286,10 +286,10 @@ def removing():
         yield r == "ok" and c.restarted and c.packets == 1 and s == "stock" and c.chip.mem[:SLOT[2]] == flash[:SLOT[2]], f"remove, {name}: one packet, restarts, {s} firmware starts"
 
 def strange():
-    for what, more in (("another version", {"version": b"0085"}), ("another display", {"hardware": b"F2_W3"})):
+    for what, more in (("another version", {"version": b"0085"}), ("another display", {"hardware": b"F2_W4"})):
         c = Clock(stock, flash); vars(c).update(more); r = attempt(c, small_package); yield "this clock says" in r and c.chip.mem == flash and not c.sent, f"{what}: refused before anything is sent ({r})"
-    c = Clock(stock, flipped(flash, 0x38401, 0x70)); c.hardware = b"F2_A1"; r = [attempt(c, small_package), start(bytearray(c.chip.mem))]; yield r == ["ok", "changed, on trial"], f"display A1: {r}"
-    c = Clock(*SITUATIONS["starter in slot 2"]); c.hardware = b"F2_W3"; r = attempt(c, package, only_start=True); yield r == "ok" and start(bytearray(c.chip.mem)) == "stock", "another display with the changed firmware: remove works"
+    for name, n in FITTING: c = Clock(stock, flipped(flash, 0x38401, 0x10 ^ n << 4)); c.hardware = b"F2_" + name; r = [attempt(c, small_package), start(bytearray(c.chip.mem))]; yield r == ["ok", "changed, on trial"], f"display {name.decode()}: {r}"
+    c = Clock(*SITUATIONS["starter in slot 2"]); c.hardware = b"F2_W4"; r = attempt(c, package, only_start=True); yield r == "ok" and start(bytearray(c.chip.mem)) == "stock", "another display with the changed firmware: remove works"
 
 def narrow(mtu, data):
     c = Clock(full, with_slot(older), True, mtu); r = attempt(c, data); m = bytearray(c.chip.mem); s = start(m)
@@ -305,7 +305,7 @@ def trial(where):
     yield r == (["stock"] * 2 if where == 2 else ["stock"] * 2) and again == gone, f"   started again without a sign of life: {r}, starter made invalid"
     c = Clock(stock, again); r = [attempt(c, small_package), start(bytearray(c.chip.mem))]; other = 3 - where
     yield r == ["ok", "changed, on trial" + tail] and c.chip.mem[SLOT[other]:END[other]] == before[SLOT[other]:END[other]], f"   can be installed again: {r}"
-    c = Clock(running(where, True), m, True); same = c.peek(patch.VERSION_AT, 6) == b"Lt0013"; set_time(c, 1798300000); same &= c.peek(patch.VERSION_AT, 6) == patch.VERSION == b"LL0013"; kept = bytearray(c.chip.mem); sure = bytearray(tried); sure[SLOT[where] + MARKS] = 0
+    c = Clock(running(where, True), m, True); same = c.peek(patch.VERSION_AT, 6) == b"Lt0014"; set_time(c, 1798300000); same &= c.peek(patch.VERSION_AT, 6) == patch.VERSION == b"LL0014"; kept = bytearray(c.chip.mem); sure = bytearray(tried); sure[SLOT[where] + MARKS] = 0
     r = [start(kept) for _ in range(3)]; yield same and kept == sure and r == ["changed" + tail] * 3 and kept == sure and not start.ops, f"   a phone sets the time: confirmed in the flash memory; after that: {r}, nothing written any more"
     c = Clock(running(where), kept, True); r = [attempt(c, small_package), start(bytearray(c.chip.mem))]
     yield r == ["ok", "changed, on trial" + tail] and c.chip.mem[SLOT[other]:END[other]] == kept[SLOT[other]:END[other]], f"   next update from the changed firmware: {r}, replaces the starter in slot {where}, not the stock firmware"
@@ -316,8 +316,8 @@ def set_time(c, now):
     n = len(c.set); c.u.mem_write(MESSAGES, struct.pack("<3HIb", 0, 0, 5, now, 0)); c.call(0x07FC7952, 0, MESSAGES); assert c.set[n:] == [now] and not c.chip.wrong, (c.set, c.chip.wrong)
 
 def flipped(m, a, mask): m = bytearray(m); m[a] ^= mask; return m
-DOUBTS = {"display A1": (flipped(with_slot(small), 0x38401, 0x70), "changed, on trial", {}),
-          **{f"another display, {n}": (flipped(with_slot(small), 0x38401, 0x10 ^ n << 4), "stock", {}) for n in range(16) if n not in (1, 6)},
+FITTING = [(b"WF", 0), (b"LN", 1), (b"W2", 2), (b"W3", 3), (b"A1", 6)]        # displays
+DOUBTS = {**{f"display type {n}": (flipped(with_slot(small), 0x38401, 0x10 ^ n << 4), "changed, on trial" if n in dict(FITTING).values() else "stock", {}) for n in range(16)},
           "another firmware in the other slot": (with_slot(small, 2, with_slot(older, 1, flash, 255)), "other", {}),
           "a wrong bit in the stock firmware: leaves it to the boot loader, which starts it like before the installation": (flipped(with_slot(small), SLOT[1] + 64 + 40000, 8), "damaged stock", {}),
           "no undisturbed reading": (with_slot(small), "stock", {"faults": 99}),

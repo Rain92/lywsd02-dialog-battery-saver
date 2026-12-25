@@ -74,7 +74,7 @@ enum { D_BLINK = 8, D_HOUR = 15, D_MIN = 16, D_SEC = 17, D_FULL = 18, D_BUSY = 2
  * time of the last one; 0 at offset 0x7E: this is a transmission, not a connection. */
 #define ADV_EVENT    (*(volatile uint8_t *volatile *)0x07FD79BC)
 #define AIR_HEADER   (*(volatile uint16_t *)0x07FD601A)   /* its type (low 4 bits), address type, length */
-#define KIND         (*(volatile uint8_t *)0x07FD1A4C)    /* of display: 1 = LN, 6 = A1 */
+#define KIND         (*(volatile uint8_t *)0x07FD1A4C)    /* of display: 0 = WF, 1 = LN, 2 = W2, 3 = W3, 6 = A1 */
 #define DISPLAY_BUSY (!(R16(0x50003000) & 0x80))          /* P0_7; for LN the stock firmware never reads it */
 
 #define FN(type, addr) ((type)((addr) | 1))
@@ -100,12 +100,16 @@ enum { D_BLINK = 8, D_HOUR = 15, D_MIN = 16, D_SEC = 17, D_FULL = 18, D_BUSY = 2
 #define flash_wake    FN(void (*)(void), 0x07FC1C22)
 #define flash_sleep   FN(void (*)(int), 0x07FC4E12)
 #define flash_bus_off FN(void (*)(void), 0x07FC18C8)
-#define VERSION_MARK  ((volatile uint8_t *)0x07FC3F68)      /* "LL0013", from patch.py; "Lt0013" on trial */
+#define VERSION_MARK  ((volatile uint8_t *)0x07FC3F68)      /* "LL0014", from patch.py; "Lt0014" on trial */
 #define flash_init    FN(void (*)(void), 0x07FC4D0A)
 #define flash_write   FN(int (*)(const void *, uint32_t, uint32_t), 0x07FC1B9C)
 #define stock_pads    FN(void (*)(void), 0x07FCA488)
 #define divide        FN(int (*)(int, int), 0x07F1DFE4)
 #endif
+
+/* Displays whose full refresh repeats the last picture: WF, W2 and W3 need an update before it, see draw() */
+enum { WF, LN, W2, W3, A1 = 6 };
+#define UPDATE_FIRST ((1 << WF | 1 << W2 | 1 << W3) >> KIND & 1)
 
 #define NOTHING 0xFFFF
 #define TICKS(frames) ((frames) * 102 / 100 + 5)          /* x 10 ms, estimate */
@@ -276,7 +280,8 @@ IN(f) void heartbeat(void)
 	every_tick(&c->t);
 	set_interval();
 
-	if (connected() || PENDING_TIME || s.want_sync || (now() != s.shown && !s.draw_waits)) {
+	/* WF, W2, W3: in second 1 of the minutes 0 and 30 the stock firmware asks for a full refresh. Stay until it has started. */
+	if (connected() || PENDING_TIME || s.want_sync || (s.draw_waits ? UPDATE_FIRST : now() != s.shown || (UPDATE_FIRST && DISP[D_FULL]))) {
 		s.step = 1;
 	} else {
 		s.step = 60 - c->t.sec;
@@ -322,18 +327,23 @@ IN(a) void on_flash_wake(void)
 }
 
 /* ------------------------------------------------------------------------ display
- * Clocks were built with several displays, each has its own code in the stock firmware. LN is shortened here. A1 keeps
- * the stock code (from 0x07FCC318), only its pins after a wake-up and the new picture for a full refresh differ. */
-enum { LN = 1, A1 = 6 };
+ * Clocks were built with several displays, with three drivers in the stock firmware. The one of LN is shortened here, the
+ * others stay as they are (A1 from 0x07FCC318; WF, W2 and W3 from 0x07FCB950, with the pins of LN). The difference is the
+ * full refresh. LN: shows the stored picture, which can be renewed before. A1: shows the last picture and then the new one.
+ * WF, W2, W3: shows the last picture, so they need an update first, as the stock firmware does it for all of them. */
 
 IN(b) static void draw(void)
 {
 	volatile uint8_t *d = DISP;
 
-	if ((d[D_MIN] == 0 || d[D_MIN] == 30) && s.shown != NOTHING && s.shown != now())
-		d[D_FULL] = 1;                /* stock: a normal update first, then this one */
+	if (s.shown != now()) {
+		if (UPDATE_FIRST)
+			d[D_FULL] = 0;            /* first the new picture. The stock firmware asks for the refresh in second 1 */
+		else if ((d[D_MIN] == 0 || d[D_MIN] == 30) && s.shown != NOTHING)
+			d[D_FULL] = 1;            /* stock: a normal update first, then this one */
+	}
 	if (d[D_FULL]) {
-		s.mute = 1;                   /* a full refresh shows the stored picture: renew it. A1 shows it and then sends the new one */
+		s.mute = 1;
 		build_content();
 		if (KIND == LN)
 			send_content(CONTENT);

@@ -1,6 +1,6 @@
 # Technical notes
 
-For the LYWSD02 with the **Dialog DA14585** (circuit board `BJMMCBSLP24PCB 2018.12`, Xiaomi's firmware 1.1.2_0097, display type `LN` or `A1`). Not for the newer version with a Telink chip.
+For the LYWSD02 with the **Dialog DA14585** (circuit board `BJMMCBSLP24PCB 2018.12`, Xiaomi's firmware 1.1.2_0097, display type `LN`, `A1`, `WF`, `W2` or `W3`). Not for the newer version with a Telink chip.
 What was changed and what each change saves is in the [README](README.md). This page is for people who want to know more, build their own version or measure for themselves.
 
 - [How it works](#how-it-works) · [Where the current goes](#where-the-current-goes) · [Displays](#displays) · [Receivers](#receivers) · [Connecting](#connecting) · [Time](#time)
@@ -64,30 +64,33 @@ Clocks were built with several displays that look the same. The type is in the u
 | Type | Number | Pins and commands | Segments | In the original | Fits |
 |---|---|---|---|---|---|
 | LN | 1 | its own | its own | 1.5 s per picture | yes |
-| WF, W2, W3 | 0, 2, 3 | as LN | the same for these three, not as LN | 2.5 s per picture; a full refresh shows the picture inverted first and takes 8.5 s. The three differ only in the voltage tables for the ink | no |
 | A1 | 6 | its own | its own | 1.5 s per picture | since version 13 |
-| W4, W5, A2, A3, A4, W6 | 4, 5, 7, 8, 9, 10 | – | – | only the names are there, nothing is ever sent to the display | no |
+| WF, W2, W3 | 0, 2, 3 | as LN | the same for these three, not as LN | 2.5 s per picture; a full refresh shows the picture inverted first and takes 8.5 s. The three differ only in the voltage tables for the ink | since version 14 |
+| W4, W5, A2, A3, A4, W6 | 4, 5, 7, 8, 9, 10 | – | – | only the names are there, nothing is ever sent to the display. A clock with one of these must have another version of Xiaomi's firmware | no |
 
 Found by running the original with each type in the emulator. What the letters stand for is not known.
 
-| | LN | A1 |
-|---|---|---|
-| P1_0 | select | data |
-| P1_1 | not used | clock |
-| P2_2 | reset | select |
-| P2_3 | data | not used |
-| P2_4 | clock | reset |
-| P0_7 | ready | ready |
-| driver in the original | from 0x07FCB144 | from 0x07FCC318 |
-| pump on per minute, original and changed | 1.9 and 1.4 s | 1.9 and 1.7 s |
+| | LN | WF, W2, W3 | A1 |
+|---|---|---|---|
+| P1_0 | select | select | data |
+| P1_1 | not used | not used | clock |
+| P2_2 | reset | reset | select |
+| P2_3 | data | data | not used |
+| P2_4 | clock | clock | reset |
+| P0_7 | ready | ready | ready |
+| driver in the original | from 0x07FCB144 | from 0x07FCB950 | from 0x07FCC318 |
+| full refresh, original | update, refresh, the picture twice again | update, refresh, the picture again | update, refresh, the picture twice again |
+| full refresh, changed | refresh with the new picture | update, refresh | refresh with the last picture, the new one |
+| pump on per minute, original and changed | 1.9 and 1.4 s | 3.1 and 2.9 s | 1.9 and 1.7 s |
 
 The last line comes from a simulation of two hours with values as in a room and a display that needs 1.2 s per picture.
 
 - **LN** is the type of the clock that was measured. All changes to the display are for this type.
-- **A1** keeps Xiaomi's driver, which already switches the display off by itself, 1.5 s after a picture. Different from the original are only: one picture per minute with fresh values, and two instead of four pictures at a full refresh (the last one with the strong waveform, then the new one). Transmissions, sensor, time chip and flash memory are the same as with LN.
-  **Not tried on a real clock yet**, only in the emulator: `tests/test_days.py` lets Xiaomi's driver and the changes run for hours, with a model of the display at the pins above, and compares the picture of every minute.
-- **After every wake-up** the program has to set the pins again. The pin that is the reset of A1 is the clock of LN and has to stay low there. A program made only for LN would hold A1 in reset for good, so the type is checked twice: by the page before it writes anything, and by `starter.c` at every start.
-- **The other types** are refused by the page, and `starter.c` starts Xiaomi's firmware on them. WF, W2 and W3 use the pins of LN, but their full refresh shows the last picture and not the new one, so `draw()` would have to send the new minute afterwards.
+- **The others** keep Xiaomi's drivers, the changed program only calls them once a minute, with fresh values. Transmissions, sensor, time chip and flash memory are the same as with LN.
+  **Not tried on a real clock yet**, only in the emulator: `tests/test_days.py` lets Xiaomi's drivers and the changes run for hours, with a model of each display at the pins above, and compares the picture of every minute.
+- **The full refresh** of these drivers repeats the last picture. A1 gets the new one 2 s later. WF, W2 and W3 would show the old time for a whole minute that way, so they get the new picture first, like in the original.
+- **After every wake-up** the program has to set the pins again. The pin that is the reset of A1 is the clock of the others and has to stay low there. A program made only for LN would hold A1 in reset for good, so the type is checked twice: by the page before it writes anything, and by `starter.c` at every start.
+- **The remaining six** are refused by the page, and `starter.c` starts Xiaomi's firmware on them.
 
 ## Receivers
 The packets are the same unencrypted MiBeacon format as before, with the combined object 0x100D that Home Assistant, ESPHome and others know. Every transmission has a new counter, so that receivers do not drop it as a repetition.
@@ -150,13 +153,13 @@ Needed: `arm-none-eabi-gcc`, Python 3 (for the installation page also `pip insta
 ## Installation page and trial
 `docs/index.html` is a single file that loads nothing from elsewhere. It uses Web Bluetooth: Chrome or Edge on Android, Windows, macOS, ChromeOS; Linux needs `chrome://flags/#enable-experimental-web-platform-features`. On a computer it also works when you save the file and open it from the disk.
 
-- **Which clocks:** the page looks at the name, the update service, the firmware version and the display type before it writes anything. Whether Xiaomi's app offers 1.1.2_0097 to clocks with an older version is not known. It fits the types `LN` and `A1`, see [Displays](#displays).
+- **Which clocks:** the page looks at the name, the update service, the firmware version and the display type before it writes anything. Whether Xiaomi's app offers 1.1.2_0097 to clocks with an older version is not known. It fits all types that this firmware can draw on, see [Displays](#displays).
 - **Without Xiaomi's code:** the page contains only the changes and a small program that applies them (`patch.py --starter`, `da14585/starter.c`), less than 4 kB. That goes into the free slot instead of a complete program. At every start it reads Xiaomi's program from the other slot into RAM, checks it, changes it there and starts it like the boot loader does.
   The transfer takes about 10 seconds; a start takes as long as with a complete program (measured: 1.2 s until the firmware runs).
 - **On trial:** the first start leaves a note in the flash memory. The installation stays only when a phone has set the time after that, as the page does when somebody has confirmed that the clock works. If the clock starts again without it, because it hangs or its batteries were out, the program makes itself invalid and Xiaomi's firmware starts.
   The same happens when display, version or checksum are not as expected. If the flash memory cannot be written, it starts Xiaomi's firmware from RAM.
 - **Disturbed readings**, for example with weak batteries: the program repeats them, and writes only when it is certain which slot it is in. The tests falsify each of its short readings, one after the other, and start twice each time: Xiaomi's firmware is never touched, and a confirmed installation stays.
-- **Which firmware is running:** the manufacturer name (characteristic 0x2A29) is `LL0013 changed`, `Lt0013 changed` on trial, `miaomiaoce.com` with Xiaomi's firmware.
+- **Which firmware is running:** the manufacturer name (characteristic 0x2A29) is `LL0014 changed`, `Lt0014 changed` on trial, `miaomiaoce.com` with Xiaomi's firmware.
 - **Done with a real clock** (display LN), in Chromium on Linux: installed (16 to 33 s from the click to the question whether the display is right, one minute until everything is done), confirmed, back to Xiaomi's firmware, power off during the trial, both versions (with and without summer time), whole flash memory compared each time.
 
 ## Wireless update
@@ -218,7 +221,7 @@ For the copy of the flash memory, for measurements and for emergencies. Parts: a
     # original against patched machine code
     python3 tests/test_emulated.py build/clock.bin --summer-time
 
-    # both displays for simulated hours: is every picture right, every minute?
+    # all displays for simulated hours: is every picture right, every minute?
     python3 tests/test_days.py build/clock.bin
 
     # update.py and starter.c with the original receiver and boot loader

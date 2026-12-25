@@ -17,7 +17,7 @@ AREAS = {"a": (0x07FCE720, 0x07FCE92C), "b": (0x07FCD930, 0x07FCDAD4), "c": (0x0
 DEBUG_TEXT = b"\x1b["                      # each text area starts like this
 SLOT_AT = 0x07FC4614                       # the slot that a wireless update replaces
 TRIAL_AT = AREAS["f"][0]                   # variable "trial" in hooks.c
-VERSION_AT, VERSION = 0x07FC3F68, b"LL0013" # start of the manufacturer name (characteristic 2A29): which firmware is running
+VERSION_AT, VERSION = 0x07FC3F68, b"LL0014" # start of the manufacturer name (characteristic 2A29): which firmware is running
 
 
 def bl(at, to):
@@ -118,7 +118,7 @@ def build(app, adv=10.0, night=0, short=False, rare=False, ppm=0.0, summer=False
 
     call(0x07FC8216, 0x07FCADD6, "display_gate")
 
-    # Display LN. All these places are only for this kind, A1 goes on with the code of the stock firmware
+    # Display LN. All these places are only for this kind, the others go on with the code of the stock firmware
     call(0x07FCA8D6, 0x07FCB8C4, "display_on")                                    # before a normal update
     put(0x07FCB1D2, bytes.fromhex("70b5"), struct.pack("<H", 0xE000 | (sym["epd_send"] - 0x07FCB1D6) >> 1 & 0x7FF))
     call(0x07FCA6E2, 0x07FC3DC0, "display_wait")                                  # after a normal refresh

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Runs the original and the changed program for hours in an emulator, with their timers and wake-ups and a simulated
-display of each kind (LN and A1), and looks at the picture every minute (pip install unicorn).
+display of each kind that fits (LN, A1, WF, W2, W3), and looks at the picture every minute (pip install unicorn).
 
   test_days.py PATCHED.bin [HOURS]        10 if not given, from 21:27 on; needs backup/ of the clock; for images without --night
 """
@@ -37,7 +37,7 @@ class Display:
     kind, takes, new = 0, 1.2, None
 
 class LN(Display):
-    lines, clock, number, send = ((1, 0), (2, 3), (2, 4), (2, 2)), 0, 1, 0x07FCB3D0
+    lines, clock, number, send, pictures = ((1, 0), (2, 3), (2, 4), (2, 2)), 0, 1, 0x07FCB3D0, 1      # pictures: for a full refresh, with the changed program
     def end(self, now):                                                  # a command with its data is complete
         if self.command == 0x18: self.new = bytes(x ^ 255 for x in self.data[:17])
         if self.command == 0x24: self.kind = "full" if self.data[0] & 63 > 40 and self.data[3] & 63 > 40 else "normal"
@@ -45,8 +45,12 @@ class LN(Display):
         if v in (0x04, 0x02): self.pump(v == 4, now)
         if v == 0x12: self.refresh(now)
 
+class WF(LN): number, send, pictures = 0, 0x07FCBB36, 3                  # the lines and commands of LN; an update, then the picture inverted and right
+class W2(WF): number = 2
+class W3(WF): number = 3
+
 class A1(Display):
-    lines, clock, number, send = ((2, 2), (1, 0), (1, 1), (2, 4)), 1, 6, 0x07FCC59E
+    lines, clock, number, send, pictures = ((2, 2), (1, 0), (1, 1), (2, 4)), 1, 6, 0x07FCC59E, 2
     def __init__(self): super().__init__(); self.words = []
     def end(self, now):
         if self.command == 0xA8: self.new = bytes(self.data)
@@ -121,7 +125,7 @@ def scene(patched, kind, hours, seed):
     reference = Clock(stock, kind())
     def picture(h, m, t, hum):                                           # what the original sends for these values
         c = reference; c.queue.clear(); c.display.until = 0; c.wake(); c.poke(DISP + 15, h, m, 0); c.poke(DISP + 28, *struct.pack("<h", t)); c.poke(0x07FD45FA, *struct.pack("<h", t)); c.poke(DISP + 2, hum); c.poke(DISP + 10, 1)
-        c.display.new = c.display.picture = None; c.display.pump(True, 0); c.call(0x07FCA922); c.call(kind.send, 0x07FD4700); c.display.end(0) if kind is LN else None; return c.display.new
+        c.display.new = c.display.picture = None; c.display.pump(True, 0); c.call(0x07FCA922); c.call(kind.send, 0x07FD4700); return c.display.new
     walk = [(2150, 45)]
     for _ in range(int(hours * 60) + 90): t, h = walk[-1]; walk.append((max(-990, min(5000, t + rnd.choice((-130, -20, 0, 10, 40, 100)))), max(1, min(99, h + rnd.choice((-3, 0, 0, 1, 2))))))
     day = 1798243200; start = day + 21 * 3600 + 27 * 60 + 40; value = lambda t: walk[int(t - start + 40) // 60]
@@ -132,18 +136,24 @@ def scene(patched, kind, hours, seed):
             if any(a < t and t - 60 < b for (a, _), (b, _) in zip(phones[::2], phones[1::2])):      # the original's pace: it draws again within a minute only when the temperature differs by 0.3 degrees or more
                 near |= {v for v in map(value, range(max(start, x - 3600), x, 60)) if abs(v[0] - now[0]) < 30 and v[1] == now[1]}
             want = {picture(x // 3600 % 24, x // 60 % 60, *v) for v in near}
-            if d.picture not in want or d.on is not None: wrong.append((f"{x // 3600 % 24:02}:{x // 60 % 60:02}", "pump still on" if d.on is not None else "", d.picture and d.picture.hex(), *map(bytes.hex, want)))
+            on = d.on is not None and not any(t - 3.5 < p < t for p, _ in phones)      # a phone that comes or goes in the last seconds of a minute: another picture, with the original too
+            if d.picture not in want or on: wrong.append((f"{x // 3600 % 24:02}:{x // 60 % 60:02}", "pump still on" if on else "", d.picture and d.picture.hex(), *map(bytes.hex, want)))
         # from the second minute on: the first picture comes when the first minute ends
         c.run(start, seconds, value, [(t, lambda on=on: c.connect(on)) for t, on in phones], lambda t: look(t) if t > 60 else None); return c, d, wrong, pumped
-    phones = [x for k in range(int(hours // 3)) for a in [rnd.uniform(600, 9000) + k * 10800] for x in ((a, True), (a + rnd.uniform(20, 900), False))]
+    phones = [x for k in range(int(hours * 2)) for a in [rnd.uniform(60, 800) + k * 1800] for x in ((a, True), (a + rnd.uniform(20, 900), False))]
     quiet = min(hours, 2) * 3600
     (a, da, wa, pa), (b, db, wb, pb) = day_of(stock, quiet, []), day_of(patched, quiet, [])
     minutes = len(pb) - 1; check(not wb, f"{minutes} minutes: every picture like the original's for this time and these values, display off again{' ' + str(wb[:3]) if wb else ''}")
     ups = lambda d: [(int(start + t) // 60 % 60, k[0]) for t, w, *k in d.log if w == "refresh"]
     per = lambda d, half: [len([1 for m, _ in ups(d) if (m % 30 == 0) == half]) / max(1, len({int(start + t) // 60 for t, w, *_ in d.log if (int(start + t) // 60 % 30 == 0) == half})) for _ in (0,)][0]
-    check(per(db, False) == 1 and per(db, True) <= per(da, True) - 2 + (kind is LN and per(da, True) < 3), f"one update per minute; minutes 0 and 30 with full refresh: {per(da, True):.0f} -> {per(db, True):.0f} updates")
-    check(b.glitches == 0 and {int(start + t) // 60 % 60 for t, w, *_ in db.log if w == "reset"} <= ({0, 30} if kind is A1 else set(range(60))), f"select, clock and reset line do not move at {b.wakes} wake-ups (original: {a.wakes})")
+    check(per(db, False) == 1 and per(db, True) == kind.pictures < per(da, True), f"one update per minute; minutes 0 and 30 with full refresh: {per(da, True):.0f} -> {per(db, True):.0f} updates")
+    check(b.glitches == 0 and {int(start + t) // 60 % 60 for t, w, *_ in db.log if w == "reset"} <= (set(range(60)) if kind is LN else {0, 30}), f"select, clock and reset line do not move at {b.wakes} wake-ups (original: {a.wakes})")
     check(pb[-1] <= pa[-1], f"charge pump on for {pa[-1] / minutes * 60 / 60:.2f} -> {pb[-1] / minutes:.2f} s per minute, with values that change every minute and a display that needs {db.takes} s")
+    def from_start(image, at):                                           # batteries in: the display's start-up routine, with empty display memory
+        d = kind(); c = Clock(image, d); c.poke(DISP, *bytes(0x50)); c.poke(0x07FD4750, *bytes(21)); c.poke(0x07FD4654, *bytes(4)); c.now, ends = 0.0, []; c.wake(); c.call(0x07FCA7DA)
+        c.run(day + 12 * 3600 + at, 200, lambda t: (2150, 45), [], lambda t: ends.append((d.picture, d.on)) if t > 20 else None); return ends
+    starts = [(from_start(stock, t), from_start(patched, t)) for t in (1730, 1797, 1805)]      # 12:28:50, 12:29:57, 12:30:05
+    check(all(len(x) == 3 and x == y and all(on is None and any(p) for p, on in x) for x, y in starts), "after the start: at the end of each minute the same picture as with the original")
     if hours > 2:
         c, d, w, p = day_of(patched, hours * 3600, phones); check(not w, f"{len(p) - 1} minutes, {len(phones) // 2} times with a phone connected: every picture right{' ' + str(w[:3]) if w else ''}"); check(c.glitches == 0, "   lines do not move at wake-ups")
     return out
@@ -151,6 +161,6 @@ def scene(patched, kind, hours, seed):
 
 if __name__ == "__main__":
     image, hours = Path(sys.argv[1]).read_bytes(), float(sys.argv[2]) if len(sys.argv) > 2 else 10
-    with ProcessPoolExecutor(2) as ex: results = [x for f in [ex.submit(scene, image, k, hours, 5) for k in (LN, A1)] for x in f.result()]
+    with ProcessPoolExecutor(5) as ex: results = [x for f in [ex.submit(scene, image, k, hours, 5) for k in (LN, A1, WF, W2, W3)] for x in f.result()]
     for ok, text in results: print("ok  " if ok else "FAIL", text)
     fails = sum(not ok for ok, _ in results); print("FAILED" if fails else "ALL PASS"); sys.exit(bool(fails))
