@@ -209,6 +209,7 @@ The three in the middle need `pip install unicorn xiaomi-ble bleak` and `backup/
 
   The changed firmware therefore resets this chip before every update and tells it the picture that it shows. All updates were right at 2.3, 2.2 and 2.1 V; at 2.0 V one of four stopped halfway and left pale segments until the next full refresh; at 1.9 V the clock restarts.
 - **After a dip of the supply** to about 1.5 to 1.6 V the temperature sensor is awake and takes 45 µA more, until the next measurement puts it to sleep again, a minute at most.
+- **Settings** (°C or °F, time zone): at every start Xiaomi's program reads them, erases them and writes them back, and the changed firmware still does. When the supply is bad at that moment they can get lost. Seen once, in tests with starts at 1.5 to 1.6 V: afterwards they were °C and time zone 0. Then set them again. History and pairing are not written at the start.
 - **More than 10 days without batteries:** when Xiaomi's firmware starts and its last hourly record is more than 10 days old, it erases the history, its settings and the pairing with the Xiaomi app, and shows Chinese time until the time is set over Bluetooth. The changed firmware does not do that. After going back to Xiaomi's firmware the original does it again,
   also when the time chip was set to a date that far ahead for a test. So never start it with a date in the future.
 
