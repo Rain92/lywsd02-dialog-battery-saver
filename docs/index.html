@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<!-- Template of the installation page. installer.py puts the images in, the result is a single file that loads nothing. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Installs battery-saving software on the older version of Xiaomi's e-ink clock LYWSD02 (Dialog chip), over Bluetooth, from the browser.">
+<title>Longer battery life for the older LYWSD02 clock</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect y='6' width='32' height='20' rx='4' fill='%23ffcf33'/%3E%3Cpath d='M9 11v10M15 14v.1M15 18v.1M20 11h5v5h-5v5h5' stroke='%23171715' stroke-width='2.4' fill='none'/%3E%3C/svg%3E">
+<style>
+:root { color-scheme: light dark; --sun: light-dark(#ffcf33, #2e2609); --ink: light-dark(#1b1a17, #f4efe2); --page: light-dark(#fff, #171510); --card: light-dark(#fff, #1f1c13); --soft: light-dark(#6a675e, #b3ac98); --line: light-dark(#e4e0d3, #3b3625) }
+* { box-sizing: border-box; min-width: 0 }
+body { margin: 0; background: var(--page); color: var(--ink); font: 17px/1.55 system-ui, "Segoe UI", Roboto, sans-serif }
+header, main { padding: clamp(20px, 4vw, 56px) max(5vw, 16px, (100vw - 1160px) / 2) }
+header { background: var(--sun) }
+header > div { display: grid; gap: 20px clamp(20px, 5vw, 72px); grid-template: "title" "clock" "tool" / minmax(0, 1fr) }
+#title { grid-area: title } #clock { grid-area: clock; width: 100%; max-width: 560px; justify-self: center } #tool { grid-area: tool }
+@media (min-width: 860px) { header > div { grid-template: "title clock" auto "tool clock" 1fr / minmax(0, 11fr) minmax(0, 10fr) } #clock { align-self: center } }
+h1 { font-size: clamp(30px, 5vw, 48px); line-height: 1.06; margin: 0 0 12px; text-wrap: balance }
+h2 { font-size: 22px; line-height: 1.25; margin: 0 0 8px }
+p { margin: 0 0 12px; max-width: 66ch }
+#tool { background: var(--card); border-radius: 18px; padding: clamp(18px, 3vw, 28px); min-height: 232px }
+#text { white-space: pre-line }
+#buttons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px }
+button { font: inherit; font-weight: 600; line-height: 1.2; min-height: 50px; padding: 12px 22px; border-radius: 12px; border: 2px solid var(--ink); background: var(--ink); color: var(--card); cursor: pointer }
+button.other { background: none; color: var(--ink) }
+button:focus-visible, summary:focus-visible { outline: 3px solid #e4572e; outline-offset: 3px }
+progress { width: 100%; height: 14px; margin-top: 12px; accent-color: #e4572e }
+.small { font-size: 15px; color: var(--soft) }
+main { display: grid; gap: 32px clamp(24px, 4vw, 64px); grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)) }
+ul { margin: 0; padding-left: 20px } li { margin-bottom: 8px }
+.bars { margin: 14px 0 }
+.bars div { display: flex; align-items: center; gap: 10px; margin: 6px 0; white-space: nowrap }
+.bars div::before { content: ""; width: calc(var(--months) * 1.55%); height: 30px; border-radius: 6px; background: var(--line) }
+.bars div + div { font-weight: 600 } .bars div + div::before { background: light-dark(#ffcf33, #d9a800) }
+table { border-collapse: collapse; margin: 0 0 12px; font-size: 15px } th, td { text-align: left; vertical-align: top; padding: 7px 14px 7px 0; border-bottom: 1px solid var(--line) }
+tr > :nth-child(2) { font-weight: 600 } tr > :first-child, tr > :last-child { font-weight: 400 } tr > :first-child { color: var(--soft) }
+a { color: inherit; text-underline-offset: 3px }
+details { grid-column: 1 / -1; border-top: 1px solid var(--line); padding-top: 16px } summary { cursor: pointer }
+#source { grid-column: 1 / -1 }
+pre { overflow-x: auto; font-size: 13px; user-select: text }
+</style>
+</head>
+<body>
+<header><div>
+  <div id="title">
+    <h1>Batteries that last three times as long</h1>
+    <p>New software for the older version of Xiaomi's e-ink clock LYWSD02, the one with the Dialog chip. This page installs it over Bluetooth in about two minutes. It is a private project and does not come from Xiaomi.</p>
+  </div>
+  <svg id="clock" viewBox="0 0 440 226" role="img" aria-label="The clock">
+    <defs><linearGradient id="g" x2="0" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#e6e5e1"/></linearGradient></defs>
+    <rect x="10" y="16" width="420" height="206" rx="26" fill="#00000026"/><rect x="10" y="6" width="420" height="206" rx="26" fill="url(#g)"/>
+    <rect x="44" y="40" width="352" height="138" rx="4" fill="#d3d3ce"/>
+    <g id="digits" fill="#171715"></g>
+  </svg>
+  <section id="tool" aria-live="polite">
+    <h2 id="step"></h2><p id="text"></p><progress id="bar" max="1" hidden></progress><div id="buttons"></div>
+  </section>
+</div></header>
+<main>
+  <section>
+    <h2>Does it fit your clock?</h2>
+    <p>There are two versions that look the same. The label does not help, it can say LYWSD02MMC on both.</p>
+    <table>
+      <tr><td></td><th scope="col">✓ fits</th><th scope="col">✗ does not fit</th></tr>
+      <tr><th scope="row">Name in the Bluetooth list</th><td>LYWSD02</td><td>LYWSD02MMC</td></tr>
+      <tr><th scope="row">Xiaomi's software</th><td>1.1.2_0097</td><td>2.0.1</td></tr>
+      <tr><th scope="row">Chip</th><td>Dialog</td><td>Telink</td></tr>
+      <tr><th scope="row">On sale</th><td>from 2019</td><td>from 2022</td></tr>
+    </table>
+    <p class="small">The page checks this before it changes anything. For the newer version there is <a href="https://pvvx.github.io/LYWSD02MMC/">software by pvvx</a>.</p>
+  </section>
+  <section>
+    <h2>What changes</h2>
+    <div class="bars"><div style="--months: 10">10 months</div><div style="--months: 34">about 34 months</div></div>
+    <p class="small">Calculated from the measured power consumption, not yet tried out for that long.</p>
+    <ul>
+      <li>The clock sends its values every 10 seconds instead of every second. Home Assistant reads them as before, apps can take a few seconds longer to find the clock.</li>
+      <li>The display looks the same as before and still changes every minute. It goes on working with weaker batteries than before.</li>
+      <li id="summer"></li>
+    </ul>
+  </section>
+  <section>
+    <h2>What you need</h2>
+    <ul>
+      <li>An Android phone or a computer with Bluetooth, and the browser Chrome or Edge. iPhones and iPads do not work, Apple's browsers cannot use Bluetooth.</li>
+      <li>The clock next to the phone or computer.</li>
+      <li>The older clock with the software version 1.1.2_0097 and the display type LN.</li>
+    </ul>
+  </section>
+  <section>
+    <h2>If something goes wrong</h2>
+    <p>Xiaomi's software stays in the clock. The new one is only on trial until you have confirmed here that the clock works. Without that, the clock returns to Xiaomi's software by itself as soon as it restarts, for example when you take its batteries out for 10 seconds.</p>
+    <p>You can also go back later: open this page again, connect the clock and choose "Back to Xiaomi's software".</p>
+    <p>The display stands still after a change of batteries? Take them out once more, for 10 seconds. That can happen with Xiaomi's software as well.</p>
+    <p class="small">So far this has been tested with one clock and one computer (with Linux) only. You use it at your own risk.</p>
+  </section>
+  <details><summary>Technical log</summary><pre id="log"></pre></details>
+  <p id="source" class="small">What was changed, what each change saves, and the source code: <a href="https://github.com/Rain92/lywsd02-dialog-battery-saver">project page on GitHub</a>. Something does not work? <a href="https://github.com/Rain92/lywsd02-dialog-battery-saver/issues">Report it there</a>, with the technical log.</p>
+</main>
+<script>
+{
+'use strict';
+const PACKAGES = {"version": 12, "plain": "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", "summer": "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"};       // complete, with the header for the clock: from installer.py
+const UPDATE = 0xfef5, INFO = 0x180a, CLOCK = 'ebe0ccb0-7a0a-4b0c-8a1a-6ff2997da3a6';
+const TIME = 'ebe0ccb7-7a0a-4b0c-8a1a-6ff2997da3a6', BATTERY = 'ebe0ccc4-7a0a-4b0c-8a1a-6ff2997da3a6';
+const FIRMWARE = 0x2a26, HARDWARE = 0x2a27, MAKER = 0x2a29;                   // MAKER: "LL0012 changed", "Lt0012 changed" while on trial, "miaomiaoce.com" with Xiaomi's software
+const COMMAND = '8082caa8-41a6-4021-91c6-56f9b954cc34', PINS = '724249f0-5ec3-4b5f-8804-42345af08651', LENGTH = '9d84b9a3-000c-49d8-9183-855b673fda31';
+const DATA = '457871e8-d516-4ca1-9116-57d0b17b9cb2', STATUS = '5f78df94-798c-46f5-990a-b3eb6a065c88';
+const BEGIN = 0x13000002, END = 0xfe000000, RESTART = 0xfd000000, STARTED = 0x10, OK = 0x02, IN_USE = 0x15;
+const NEEDS = '1.1.2_0097', DISPLAY = 'LN', PATIENCE = 300;                  // seconds until it gives up connecting
+
+const $ = id => document.getElementById(id), wait = ms => new Promise(r => setTimeout(r, Math.max(0, ms)));
+const number = (value, bytes) => Uint8Array.from({ length: bytes }, (_, i) => Math.floor(value / 256 ** i) % 256);
+const text = view => new TextDecoder().decode(view).replace(/\0.*$/s, '');
+const log = (...x) => $('log').append(new Date().toTimeString().slice(0, 8) + ' ' + x.join(' ') + '\n');
+class Refused extends Error { constructor(code, what) { super(`${what}: the clock answers ${code}`); this.code = code; } }
+class Another extends Error { }                                               // another clock was chosen: from the beginning
+
+/* ---------------------------------------------------------------------------------------------- what the page shows */
+function show(step, more = '', bar = false) {
+  $('step').textContent = step; $('text').textContent = more; $('buttons').replaceChildren(); $('bar').hidden = bar === false;
+  if (typeof bar === 'number') $('bar').value = bar; else $('bar').removeAttribute('value');
+}
+/* Shows buttons and waits for a click -> number of the button. A connection costs the clock energy: ends it after a minute. */
+function ask(step, more, ...labels) {
+  show(step, more); log('?', step);
+  const idle = setTimeout(leave, 60000);
+  return new Promise(done => $('buttons').append(...labels.map((label, i) => {
+    const b = document.createElement('button');
+    b.textContent = label; b.className = i ? 'other' : ''; b.onclick = () => { clearTimeout(idle); log('>', label); show(step); done(i); };
+    return b;
+  })));
+}
+const SEGMENTS = { a: '4,0 52,0 43,9 13,9', b: '54,2 54,48 50,50 45,45 45,11', c: '54,52 54,98 45,89 45,55 50,50', d: '52,100 4,100 13,91 43,91', e: '2,98 2,52 6,50 11,55 11,89', f: '2,48 2,2 11,11 11,45 6,50', g: '9,50 13,46 43,46 47,50 43,54 13,54' };
+const DIGITS = ['abcdef', 'bc', 'abged', 'abgcd', 'fgbc', 'afgcd', 'afgedc', 'abc', 'abcdefg', 'abcdfg'];
+function draw() {
+  const now = new Date(), two = n => [Math.floor(n / 10), n % 10];
+  const digit = (n, x, y, size) => `<g transform="translate(${x} ${y}) skewX(-6) scale(${size})">${[...DIGITS[n]].map(s => `<polygon points="${SEGMENTS[s]}"/>`).join('')}</g>`;
+  const [a, b] = two(now.getHours()), [c, d] = two(now.getMinutes());
+  $('digits').innerHTML = digit(a, 78, 52, .84) + digit(b, 140, 52, .84) + digit(c, 246, 52, .84) + digit(d, 308, 52, .84) + '<circle cx="216" cy="78" r="4.5"/><circle cx="212" cy="112" r="4.5"/>'
+    + digit(4, 172, 148, .22) + digit(5, 188, 148, .22) + '<text x="203" y="170" font-size="10">%</text>' + digit(2, 250, 148, .22) + digit(1, 266, 148, .22) + '<circle cx="280" cy="169" r="1.6"/>' + digit(5, 284, 148, .22) + '<text x="299" y="170" font-size="10">°C</text><text x="324" y="167" font-size="19">(^_^)</text>';
+}
+
+/* ------------------------------------------------------------------------------------------------------- Bluetooth */
+let clock, most = 180, left = 0;                                              // bytes per packet (then 20 if the connection does not take that many), time of the last disconnection
+
+async function choose() {
+  clock = await navigator.bluetooth.requestDevice({ filters: [{ namePrefix: 'LYWSD02' }], optionalServices: [UPDATE, INFO, CLOCK] });
+}
+async function get(service, characteristic) {
+  return (await clock.gatt.getPrimaryService(service)).getCharacteristic(characteristic);
+}
+/* It takes the system some seconds to really end a connection. Until then it would hand out the old one again. */
+function leave() {
+  if (clock?.gatt.connected) { clock.gatt.disconnect(); left = Date.now(); log('disconnected'); }
+}
+/* Does the work, connects before if necessary. Weak reception is normal: tries again and again. */
+async function connected(work, step) {
+  const end = Date.now() + PATIENCE * 1000;
+  for (let n = 1; ; n++) {
+    show(step, n > 1 ? `The connection was interrupted. Attempt ${n}. Is the clock right next to this device?` : 'Please leave the clock next to this device.', true);
+    try {
+      if (!clock.gatt.connected) {
+        await wait(left + 4000 - Date.now());
+        await clock.gatt.connect(); log('connected');
+      }
+      return await work();
+    } catch (e) {
+      log(`attempt ${n}: ${e.name}: ${e.message}`); left = Date.now(); leave();
+      if (/no longer in range/i.test(e.message)) {                            // the browser forgets a clock after a while without a connection
+        await ask('Choose the clock once more', 'The browser has lost sight of the clock. Press the button and choose LYWSD02 in the list again.', 'Choose');
+        const before = clock.id;
+        await choose().catch(e => log(e.message));                            // nothing chosen: asks again
+        if (clock.id !== before) throw new Another('another clock');
+        continue;
+      }
+      if (Date.now() > end || (e instanceof Refused && n >= 2) || e.name === 'NotFoundError') throw e;
+    }
+  }
+}
+
+/* What the clock says about itself. The LYWSD02 with a Telink chip speaks the same language, but does not have this update service. */
+async function look() {
+  await clock.gatt.getPrimaryService(UPDATE);
+  const read = async (service, characteristic) => (await get(service, characteristic)).readValue();
+  const firmware = text(await read(INFO, FIRMWARE)), hardware = text(await read(INFO, HARDWARE)), mark = text(await read(INFO, MAKER)), battery = (await read(CLOCK, BATTERY)).getUint8(0);
+  const t = await read(CLOCK, TIME), now = new Date();
+  const off = t.getUint32(0, true) + (t.byteLength > 4 ? t.getInt8(4) * 3600 : 0) - Math.round(now / 1000) + now.getTimezoneOffset() * 60;
+  const found = { firmware, display: hardware.slice(-2), version: Number(/^L[Lt](\d{4}) /.exec(mark)?.[1] ?? 0), trial: mark[1] === 't', battery, off };
+  log(JSON.stringify({ ...found, hardware }));
+  return found;
+}
+
+/* Xiaomi's update service. onlyBegin: the first packets are enough to make the new software invalid. */
+async function transfer(data, step, onlyBegin) {
+  const [command, pins, length, packet, status] = [await get(UPDATE, COMMAND), await get(UPDATE, PINS), await get(UPDATE, LENGTH), await get(UPDATE, DATA), await get(UPDATE, STATUS)];
+  const answers = [];
+  status.oncharacteristicvaluechanged = e => answers.push(e.target.value.getUint8(0));
+  const answer = async (want, what, seconds = 15) => {
+    for (const end = Date.now() + seconds * 1000; !answers.length; await wait(20)) {
+      if (!clock.gatt.connected) throw Error(`connection lost (${what})`);
+      if (Date.now() > end) throw Error(`no answer (${what})`);
+    }
+    const got = answers.shift();
+    if (got !== want) throw new Refused(got, what);
+  };
+  for (let n = 1; ; n++) {
+    await status.startNotifications();
+    await command.writeValueWithResponse(number(BEGIN, 4));
+    try { await answer(STARTED, 'begin', 6); break; } catch (e) {
+      if (n > 1 || e instanceof Refused || !clock.gatt.connected) throw e;
+      log('no answer, notifications once more'); await status.stopNotifications();       // the system may take them for switched on since the last connection
+    }
+  }
+  await pins.writeValueWithResponse(number(0x05060300, 4));
+  for (let at = 0, size = 0; at < data.length && !(onlyBegin && at >= 64); at += size) {
+    const block = data.slice(at, at + most);                                  // Xiaomi's version wants every block in a single packet
+    if (block.length !== size) await length.writeValueWithResponse(number(size = block.length, 2));
+    try {
+      await packet.writeValueWithoutResponse(block);
+      await answer(OK, `byte ${at}`, at ? 15 : 8);
+    } catch (e) {
+      if (!at && !(e instanceof Refused) && clock.gatt.connected) { most = 20; log('from now on in small packets'); }
+      throw e;
+    }
+    show(step, 'Please leave the clock next to this device and this page open.', (at + size) / data.length);
+  }
+  if (!onlyBegin) {
+    await command.writeValueWithResponse(number(END, 4));
+    await answer(OK, 'end');
+  }
+  await command.writeValueWithResponse(number(RESTART, 4)).catch(e => log('restart:', e.message));      // it may be gone before it answers
+  log('transfer complete');
+}
+/* -> what the clock says after the restart */
+async function send(step, onlyBegin) {
+  const lock = await navigator.wakeLock?.request('screen').catch(() => null);      // the phone stays on
+  try {
+    await connected(() => transfer(PACKAGE, step, onlyBegin), step);
+    for (let n = 1; ; n++) {                                                  // it restarts when the connection really ends. Asked too early, it is still the old one
+      leave(); show('The clock restarts', 'This takes a few seconds.', true); await wait(6000);
+      const found = await connected(look, 'The clock restarts');
+      if (n > 2 || (onlyBegin ? !found.version : found.trial)) return found;
+    }
+  } finally {
+    lock?.release();
+  }
+}
+async function setTime() {
+  const c = await get(CLOCK, TIME);
+  await wait(1000 - Date.now() % 1000);                                       // at the beginning of a second
+  const now = new Date();
+  await c.writeValueWithResponse(number(Math.round(now / 1000) - now.getTimezoneOffset() * 60, 5));      // local time, time zone 0
+  log('time set'); await wait(3000);
+  return look();
+}
+
+/* ------------------------------------------------------------------------------------------------------ the procedure */
+const back = () => { leave(); clock = null; };
+async function procedure() {
+  if (!clock) {
+    await ask('Connect the clock', 'Place the clock next to this device. Then press the button and choose LYWSD02 in the list. If there are several, the nearest one has the strongest signal. LYWSD02MMC is the newer version, which this software does not fit.\nNot in the list? Close other apps that use the clock, or take its batteries out for 10 seconds.', 'Connect');
+    await choose();
+    if (/^LYWSD02MMC/.test(clock.name)) return ask('This is the newer version of the clock', 'It has a Telink chip inside. This software only fits the older version with the Dialog chip, which is called LYWSD02 in the list. Nothing has been changed.', 'Choose the clock again').then(back);
+  }
+  let found = await connected(look, 'Connecting to the clock');
+  if (!found.version) {
+    if (found.firmware !== NEEDS) return ask('This clock has another software version', `It has ${found.firmware}, but the new software only fits ${NEEDS}. If Xiaomi's app offers an update for the clock, install that and come back. Nothing has been changed.`, 'Start again').then(back);
+    if (found.display !== DISPLAY) return ask('This clock has another display', `The new software only fits the display type ${DISPLAY}, this clock has the type ${found.display}. Nothing has been changed.`, 'Start again').then(back);
+    const weak = found.battery < 15 ? `\nIts batteries are weak (${found.battery} %). It is better to change them first.` : '';
+    if (await ask('This clock fits', `It has Xiaomi's software ${found.firmware}. The installation takes about a minute.${weak}`, 'Install', 'Not now')) return back();
+    found = await send('Installing');
+    if (!found.version) return ask("The clock runs Xiaomi's software", 'It has not accepted the new software and works as before.', 'Start again');
+  }
+  if (found.trial) {
+    leave();                                                                  // the display works in another way while connected
+    if (await ask('Look at the clock', 'The new software is running on trial. Wait until the minute changes. Does the clock show time and temperature clearly, as before?', 'Yes, keep it', 'No, go back')) return remove();
+    found = await connected(setTime, 'Setting the time');
+    if (found.trial || !found.version) return ask('That did not work', 'The clock has not confirmed. Please try it again.', 'Try again');
+    leave();
+    await ask('Done', "The new software is installed and the time is set. You can close this page.\nWant to go back some day? Open the page again and choose \"Back to Xiaomi's software\".", 'More');
+  }
+  for (;;) {
+    const slow = Math.abs(found.off) > 1 ? `It is ${Math.abs(found.off)} seconds ${found.off < 0 ? 'slow' : 'fast'}.` : 'Its time is right.', newer = PACKAGES.version > found.version;
+    const what = await ask('This clock has the new software', `Version ${found.version}. ${slow}`, ...newer ? [`Install version ${PACKAGES.version}`] : [], 'Set the time', "Back to Xiaomi's software", 'Another clock') + (newer ? 0 : 1);
+    if (what === 0) { await send('Installing'); return; }
+    if (what === 1) found = await connected(setTime, 'Setting the time');
+    if (what === 2) return remove();
+    if (what === 3) return back();
+  }
+}
+async function remove() {
+  const found = await send("Back to Xiaomi's software", true); leave();
+  await ask(found.version ? 'That did not work' : "The clock has Xiaomi's software again", found.version ? 'The new software is still running. Please try it again.' : 'It works as it did before the installation.', found.version ? 'Try again' : 'Start again');
+}
+
+const central = () => {                                                       // does this time zone change on the same days and hours as Central European Time?
+  for (let y = 2026; y < 2037; y++) for (const [month, before, after] of [[3, 60, 120], [10, 120, 60]]) {
+    const change = new Date(Date.UTC(y, month, 0, 1)); change.setUTCDate(change.getUTCDate() - change.getUTCDay());
+    if (-new Date(change - 1000).getTimezoneOffset() !== before || -change.getTimezoneOffset() !== after) return false;
+  }
+  return true;
+};
+const PACKAGE = Uint8Array.from(atob(central() ? PACKAGES.summer : PACKAGES.plain), c => c.charCodeAt());
+$('summer').textContent = central() ? 'Summer and winter time change by themselves.' : 'As before, summer time does not change by itself: set the time here or in Xiaomi\'s app.';
+draw(); setInterval(draw, 1000);
+
+(async () => {
+  if (!navigator.bluetooth) return show('This browser cannot use Bluetooth', /Linux(?!.*Android)/.test(navigator.userAgent) && window.chrome ?
+    'On Linux it has to be allowed first: open chrome://flags/#enable-experimental-web-platform-features, choose "Enabled" and restart the browser.' :
+    isSecureContext ? 'Please open this page with Chrome or Edge, on an Android phone or on a computer.' : 'The address of this page has to begin with https.');
+  for (;;) {
+    try {
+      if (!await navigator.bluetooth.getAvailability()) await ask('Bluetooth is off', 'Please switch on Bluetooth on this device.', 'Done');
+      else await procedure();
+    } catch (e) {
+      log(`${e.name}: ${e.message}`); leave();
+      if (!clock || e instanceof Another) continue;                                                   // nothing chosen in the list
+      const other = e.name === 'NotFoundError';
+      if (await ask(other ? 'This is a different model' : 'No luck this time', other ? 'It is called LYWSD02 too, but has other electronics inside. Nothing has been changed.' : e.code === IN_USE ?
+        'The clock does not take the new software at the moment. Take its batteries out for 10 seconds, put them back in and try again.' :
+        'The connection to the clock does not hold. The clock goes on working. Put it right next to this device and try again.', ...other ? [] : ['Try again'], 'Choose the clock again') || other) clock = null;
+    }
+  }
+})();
+}
+</script>
+</body>
+</html>

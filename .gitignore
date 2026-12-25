@@ -1,0 +1,20 @@
+# Turned around on purpose: only what is named here gets into the repository.
+# backup/ holds the keys and the address of a clock, build/ contains Xiaomi's code: never publish either.
+/*
+!/.gitignore
+!/README.md
+!/TECHNICAL.md
+!/da14585/
+!/docs/
+!/rig/
+!/tests/
+# for the other clock with a Telink chip
+/tests/mock.h
+/tests/run.sh
+/tests/test_display.c
+# other people's library, see TECHNICAL.md
+/rig/ppk2_api/
+__pycache__/
+*.pyc
+*.ppk2
+*.part
