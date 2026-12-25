@@ -1,9 +1,9 @@
 # Technical notes
 
-For the LYWSD02 with the **Dialog DA14585** (circuit board `BJMMCBSLP24PCB 2018.12`, Xiaomi's firmware 1.1.2_0097, display type `LN`). Not for the newer version with a Telink chip.
+For the LYWSD02 with the **Dialog DA14585** (circuit board `BJMMCBSLP24PCB 2018.12`, Xiaomi's firmware 1.1.2_0097, display type `LN` or `A1`). Not for the newer version with a Telink chip.
 What was changed and what each change saves is in the [README](README.md). This page is for people who want to know more, build their own version or measure for themselves.
 
-- [How it works](#how-it-works) · [Where the current goes](#where-the-current-goes) · [Receivers](#receivers) · [Connecting](#connecting) · [Time](#time)
+- [How it works](#how-it-works) · [Where the current goes](#where-the-current-goes) · [Displays](#displays) · [Receivers](#receivers) · [Connecting](#connecting) · [Time](#time)
 - [Build your own version](#build-your-own-version) · [Installation page and trial](#installation-page-and-trial) · [Wireless update](#wireless-update) · [With wires](#with-wires) · [Tests](#tests)
 - [Good to know](#good-to-know) · [Tried and dropped](#tried-and-dropped)
 
@@ -18,9 +18,9 @@ Xiaomi's program in slot 1 is never touched and starts again when slot 2 is remo
 | Bluetooth transmission | every 1 s; temperature, humidity and battery in turn | every 10 s, temperature and humidity together, battery 4 minutes per hour; every 2 s when somebody may want to connect, see [Connecting](#connecting) |
 | program wakes up | every 1 s | every 60 s (1 s while a phone is connected) |
 | sensor | every 6 s | every 60 s, right before the display update |
-| display update | every minute, fixed waiting times | every minute, switched off as soon as it is ready; parts of the waveform that no segment needs are left out; shorter above 17 °C, because the ink moves faster then |
-| full display refresh | every 30 min: normal update, refresh, the same picture again, 9 s | every 30 min: refresh, 3 s |
-| weak batteries | the display stands still at 2.3 V, see [Good to know](#good-to-know) | works down to 2.1 V |
+| display update (LN) | every minute, fixed waiting times | every minute, switched off as soon as it is ready; parts of the waveform that no segment needs are left out; shorter above 17 °C, because the ink moves faster then |
+| full display refresh (LN) | every 30 min: normal update, refresh, the same picture again, 9 s | every 30 min: refresh, 3 s |
+| weak batteries (LN) | the display stands still at 2.3 V, see [Good to know](#good-to-know) | works down to 2.1 V |
 | flash memory chip | standby | asleep |
 | debug output | on | off |
 | wireless update | replaces the older of the two programs | never replaces Xiaomi's program |
@@ -28,7 +28,7 @@ Xiaomi's program in slot 1 is never touched and starts again when slot 2 is remo
 | time | as wrong as the crystal of the time chip, no summer time | summer and winter time change by themselves, error can be corrected, see [Time](#time) |
 
 ## Where the current goes
-Average in µA at 3.0 V (at the batteries) and 25 °C, measured with a Nordic Power Profiler Kit II on one clock:
+Average in µA at 3.0 V (at the batteries) and 25 °C, measured with a Nordic Power Profiler Kit II on one clock with the display LN:
 
 | | Xiaomi's firmware | changed | saves |
 |---|--:|--:|--:|
@@ -57,6 +57,28 @@ The remaining current:
 - **Transmissions, 1.5 µA:** about 13 µC for each of the 408 per hour. When a receiver scans actively, the clock answers its requests, 2.2 µC each; passive scanning avoids that.
 
 While a phone is connected the clock needs about 180 µA.
+
+## Displays
+Clocks were built with several displays. The type is in the upper half of the byte at 0x38401 of the flash memory and at the end of the hardware name (characteristic 0x2A27, for example `F2_LN`). Xiaomi's program knows eleven types, but draws only on five of them: WF, W2 and W3 with one driver, LN and A1 with one each.
+
+| | LN | A1 |
+|---|---|---|
+| P1_0 | select | data |
+| P1_1 | not used | clock |
+| P2_2 | reset | select |
+| P2_3 | data | not used |
+| P2_4 | clock | reset |
+| P0_7 | ready | ready |
+| driver in the original | from 0x07FCB144 | from 0x07FCC318 |
+| pump on per minute, original and changed | 2.9 and 1.5 s | 2.9 and 1.7 s |
+
+The last line comes from a simulation with a display that needs 1.2 s per picture.
+
+- **LN** is the type of the clock that was measured. All changes to the display are for this type.
+- **A1** keeps Xiaomi's driver, which already switches the display off by itself, 1.5 s after a picture. Different from the original are only: one picture per minute with fresh values, and two instead of four pictures at a full refresh (the last one with the strong waveform, then the new one). Transmissions, sensor, time chip and flash memory are the same as with LN.
+  **Not tried on a real clock yet**, only in the emulator: `tests/test_days.py` lets Xiaomi's driver and the changes run for hours, with a model of the display at the pins above, and compares the picture of every minute.
+- **After every wake-up** the program has to set the pins again. The pin that is the reset of A1 is the clock of LN and has to stay low there. A program made only for LN would hold A1 in reset for good, so the type is checked twice: by the page before it writes anything, and by `starter.c` at every start.
+- **The other types** are refused by the page, and `starter.c` starts Xiaomi's firmware on them.
 
 ## Receivers
 The packets are the same unencrypted MiBeacon format as before, with the combined object 0x100D that Home Assistant, ESPHome and others know. Every transmission has a new counter, so that receivers do not drop it as a repetition.
@@ -119,14 +141,14 @@ Needed: `arm-none-eabi-gcc`, Python 3 (for the installation page also `pip insta
 ## Installation page and trial
 `docs/index.html` is a single file that loads nothing from elsewhere. It uses Web Bluetooth: Chrome or Edge on Android, Windows, macOS, ChromeOS; Linux needs `chrome://flags/#enable-experimental-web-platform-features`. On a computer it also works when you save the file and open it from the disk.
 
-- **Which clocks:** the page looks at the name, the update service, the firmware version and the display type before it writes anything. Whether Xiaomi's app offers 1.1.2_0097 to clocks with an older version is not known. The original program knows eleven displays, the changes are made for `LN`.
+- **Which clocks:** the page looks at the name, the update service, the firmware version and the display type before it writes anything. Whether Xiaomi's app offers 1.1.2_0097 to clocks with an older version is not known. It fits the types `LN` and `A1`, see [Displays](#displays).
 - **Without Xiaomi's code:** the page contains only the changes and a small program that applies them (`patch.py --starter`, `da14585/starter.c`), less than 4 kB. That goes into the free slot instead of a complete program. At every start it reads Xiaomi's program from the other slot into RAM, checks it, changes it there and starts it like the boot loader does.
   The transfer takes about 10 seconds; a start takes as long as with a complete program (measured: 1.2 s until the firmware runs).
 - **On trial:** the first start leaves a note in the flash memory. The installation stays only when a phone has set the time after that, as the page does when somebody has confirmed that the clock works. If the clock starts again without it, because it hangs or its batteries were out, the program makes itself invalid and Xiaomi's firmware starts.
   The same happens when display, version or checksum are not as expected. If the flash memory cannot be written, it starts Xiaomi's firmware from RAM.
 - **Disturbed readings**, for example with weak batteries: the program repeats them, and writes only when it is certain which slot it is in. The tests falsify each of its short readings, one after the other, and start twice each time: Xiaomi's firmware is never touched, and a confirmed installation stays.
-- **Which firmware is running:** the manufacturer name (characteristic 0x2A29) is `LL0012 changed`, `Lt0012 changed` on trial, `miaomiaoce.com` with Xiaomi's firmware.
-- **Done with a real clock**, in Chromium on Linux: installed (16 to 33 s from the click to the question whether the display is right, one minute until everything is done), confirmed, back to Xiaomi's firmware, power off during the trial, both versions (with and without summer time), whole flash memory compared each time.
+- **Which firmware is running:** the manufacturer name (characteristic 0x2A29) is `LL0013 changed`, `Lt0013 changed` on trial, `miaomiaoce.com` with Xiaomi's firmware.
+- **Done with a real clock** (display LN), in Chromium on Linux: installed (16 to 33 s from the click to the question whether the display is right, one minute until everything is done), confirmed, back to Xiaomi's firmware, power off during the trial, both versions (with and without summer time), whole flash memory compared each time.
 
 ## Wireless update
 Xiaomi's firmware contains a complete update service (Dialog SUOTA). `da14585/update.py` uses it from a computer with Bluetooth and `pip install bleak`:
@@ -187,6 +209,9 @@ For the copy of the flash memory, for measurements and for emergencies. Parts: a
     # original against patched machine code
     python3 tests/test_emulated.py build/clock.bin --summer-time
 
+    # both displays for simulated hours: is every picture right, every minute?
+    python3 tests/test_days.py build/clock.bin
+
     # update.py and starter.c with the original receiver and boot loader
     python3 tests/test_update.py --summer-time
 
@@ -196,14 +221,14 @@ For the copy of the flash memory, for measurements and for emergencies. Parts: a
     # the rig without hardware
     python3 tests/test_rig.py
 
-The three in the middle need `pip install unicorn xiaomi-ble bleak` and `backup/stock_flash_1.bin`. They have to know the options of the program they test: here `--summer-time`. Other random numbers for the first one: `-DSEED=4`. For other options add `-DRTC_PPM_X10=-125` (`--ppm -12.5`), `-DNIGHT_STEP_MIN=5`, `-DRARE_CONNECT=1`, `-DADV_SLOTS=8000` (5 s) or `-DWHITE_FRAMES=40 -DWHITE_WARM=40 -DBLACK_FRAMES=40` to the first command,
-`--ppm -12.5`, `--rare-connect`, `--adv 8000` or `--short-waveform` to the second.
+The four in the middle need `pip install unicorn xiaomi-ble bleak` and `backup/stock_flash_1.bin`. They have to know the options of the program they test: here `--summer-time`. Other random numbers for the first one: `-DSEED=4`. For other options add `-DRTC_PPM_X10=-125` (`--ppm -12.5`), `-DNIGHT_STEP_MIN=5`, `-DRARE_CONNECT=1`, `-DADV_SLOTS=8000` (5 s) or `-DWHITE_FRAMES=40 -DWHITE_WARM=40 -DBLACK_FRAMES=40` to the first command,
+`--ppm -12.5`, `--rare-connect`, `--adv 8000` or `--short-waveform` to the second. `test_days.py` needs no options, but does not fit images with `--night`.
 
 ## Good to know
 - **Battery percentage:** a diode at the batteries takes 0.22 V, and the scale of Xiaomi's firmware is steep (at the chip 3.00 V = 99 %, 2.80 V = 32 %, 2.75 V = 25 %, 2.57 V = low-battery symbol). So 27 % means 3.0 V at the batteries, which is normal for most of their life.
 - **Changing the batteries:** leave them out for about 10 seconds. After an interruption of one to three seconds the chip sometimes locks up (display stands still, no transmissions, 100 to 140 µA) until the batteries are taken out once more: seen 3 times in about 120 short interruptions with this firmware and 1 time in 44 with Xiaomi's. Renesas describes it for all
   DA1458x chips ("locked state caused by a bouncing supply voltage", no software workaround, in "DA1458x hardware known limitations").
-- **The display's chip** compares every new picture with the last one and drives only what differs. It has two weak spots, with Xiaomi's firmware as well:
+- **The chip of the display LN** compares every new picture with the last one and drives only what differs. It has two weak spots, with Xiaomi's firmware as well:
   - It gets stuck when its supply is weak. Xiaomi's untouched firmware at 2.3 V: one more update, then the time stood still for the rest of the four minutes and also for the two minutes after the voltage was back at 3 V. Only the next full refresh resets this chip.
   - It can forget the last picture in a gap of the supply that the clock sleeps through (seen once). Then it believes that everything is black, and nothing turns black until the next full refresh: old digits disappear, new ones do not show up.
 

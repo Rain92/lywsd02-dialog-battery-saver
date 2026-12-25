@@ -73,10 +73,10 @@ pre { overflow-x: auto; font-size: 13px; user-select: text }
   <section>
     <h2>What changes</h2>
     <div class="bars"><div style="--months: 10">10 months</div><div style="--months: 34">about 34 months</div></div>
-    <p class="small">Calculated from the measured power consumption, not yet tried out for that long.</p>
+    <p class="small">Calculated from the power consumption measured with the display type LN, not yet tried out for that long. With the type A1 it can be a little less.</p>
     <ul>
       <li>The clock sends its values every 10 seconds instead of every second. Home Assistant reads them as before, apps can take a few seconds longer to find the clock.</li>
-      <li>The display looks the same as before and still changes every minute. It goes on working with weaker batteries than before.</li>
+      <li>The display looks the same as before and still changes every minute. With the display type LN it also goes on working with weaker batteries.</li>
       <li id="summer"></li>
     </ul>
   </section>
@@ -85,7 +85,7 @@ pre { overflow-x: auto; font-size: 13px; user-select: text }
     <ul>
       <li>An Android phone or a computer with Bluetooth, and the browser Chrome or Edge. iPhones and iPads do not work, Apple's browsers cannot use Bluetooth.</li>
       <li>The clock next to the phone or computer.</li>
-      <li>The older clock with the software version 1.1.2_0097 and the display type LN.</li>
+      <li>The older clock with the software version 1.1.2_0097 and a display of the type LN or A1. They look the same, the page tells you which one it is.</li>
     </ul>
   </section>
   <section>
@@ -104,11 +104,14 @@ pre { overflow-x: auto; font-size: 13px; user-select: text }
 const PACKAGES = /*PACKAGES*/{ version: 0, plain: '', summer: '' }/**/;       // complete, with the header for the clock: from installer.py
 const UPDATE = 0xfef5, INFO = 0x180a, CLOCK = 'ebe0ccb0-7a0a-4b0c-8a1a-6ff2997da3a6';
 const TIME = 'ebe0ccb7-7a0a-4b0c-8a1a-6ff2997da3a6', BATTERY = 'ebe0ccc4-7a0a-4b0c-8a1a-6ff2997da3a6';
-const FIRMWARE = 0x2a26, HARDWARE = 0x2a27, MAKER = 0x2a29;                   // MAKER: "LL0012 changed", "Lt0012 changed" while on trial, "miaomiaoce.com" with Xiaomi's software
+const FIRMWARE = 0x2a26, HARDWARE = 0x2a27, MAKER = 0x2a29;                   // MAKER: "LL0013 changed", "Lt0013 changed" while on trial, "miaomiaoce.com" with Xiaomi's software
 const COMMAND = '8082caa8-41a6-4021-91c6-56f9b954cc34', PINS = '724249f0-5ec3-4b5f-8804-42345af08651', LENGTH = '9d84b9a3-000c-49d8-9183-855b673fda31';
 const DATA = '457871e8-d516-4ca1-9116-57d0b17b9cb2', STATUS = '5f78df94-798c-46f5-990a-b3eb6a065c88';
 const BEGIN = 0x13000002, END = 0xfe000000, RESTART = 0xfd000000, STARTED = 0x10, OK = 0x02, IN_USE = 0x15;
-const NEEDS = '1.1.2_0097', DISPLAY = 'LN', PATIENCE = 300;                  // seconds until it gives up connecting
+const NEEDS = '1.1.2_0097', PATIENCE = 300;                                  // seconds until it gives up connecting
+const DISPLAYS = {                                                            // it fits these. since: the last version that changed something for this type
+  LN: { since: 12, note: '' },
+  A1: { since: 13, note: ' Its display is of the type A1. So far that has only been tried in a simulation, so look at it closely before you keep the new software.' } };
 
 const $ = id => document.getElementById(id), wait = ms => new Promise(r => setTimeout(r, Math.max(0, ms)));
 const number = (value, bytes) => Uint8Array.from({ length: bytes }, (_, i) => Math.floor(value / 256 ** i) % 256);
@@ -267,9 +270,9 @@ async function procedure() {
   let found = await connected(look, 'Connecting to the clock');
   if (!found.version) {
     if (found.firmware !== NEEDS) return ask('This clock has another software version', `It has ${found.firmware}, but the new software only fits ${NEEDS}. If Xiaomi's app offers an update for the clock, install that and come back. Nothing has been changed.`, 'Start again').then(back);
-    if (found.display !== DISPLAY) return ask('This clock has another display', `The new software only fits the display type ${DISPLAY}, this clock has the type ${found.display}. Nothing has been changed.`, 'Start again').then(back);
+    if (!(found.display in DISPLAYS)) return ask('This clock has another display', `The new software only fits the display types ${Object.keys(DISPLAYS).join(' and ')}, this clock has the type ${found.display}. Nothing has been changed.`, 'Start again').then(back);
     const weak = found.battery < 15 ? `\nIts batteries are weak (${found.battery} %). It is better to change them first.` : '';
-    if (await ask('This clock fits', `It has Xiaomi's software ${found.firmware}. The installation takes about a minute.${weak}`, 'Install', 'Not now')) return back();
+    if (await ask('This clock fits', `It has Xiaomi's software ${found.firmware}.${DISPLAYS[found.display].note} The installation takes about a minute.${weak}`, 'Install', 'Not now')) return back();
     found = await send('Installing');
     if (!found.version) return ask("The clock runs Xiaomi's software", 'It has not accepted the new software and works as before.', 'Start again');
   }
@@ -282,7 +285,7 @@ async function procedure() {
     await ask('Done', "The new software is installed and the time is set. You can close this page.\nWant to go back some day? Open the page again and choose \"Back to Xiaomi's software\".", 'More');
   }
   for (;;) {
-    const slow = Math.abs(found.off) > 1 ? `It is ${Math.abs(found.off)} seconds ${found.off < 0 ? 'slow' : 'fast'}.` : 'Its time is right.', newer = PACKAGES.version > found.version;
+    const slow = Math.abs(found.off) > 1 ? `It is ${Math.abs(found.off)} seconds ${found.off < 0 ? 'slow' : 'fast'}.` : 'Its time is right.', newer = found.version < DISPLAYS[found.display]?.since;
     const what = await ask('This clock has the new software', `Version ${found.version}. ${slow}`, ...newer ? [`Install version ${PACKAGES.version}`] : [], 'Set the time', "Back to Xiaomi's software", 'Another clock') + (newer ? 0 : 1);
     if (what === 0) { await send('Installing'); return; }
     if (what === 1) found = await connected(setTime, 'Setting the time');

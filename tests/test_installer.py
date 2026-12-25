@@ -170,7 +170,7 @@ def kept(w): m = bytearray(w.clock.chip.mem); return w.running() == patch.VERSIO
 
 async def smooth(tab, w):
     await tab.until("Connect the clock"); await tab.picture("1_connect"); await tab.press("Connect"); await tab.until(FITS); await tab.picture("2_fits"); await tab.press("Install"); await tab.until(LOOK); await tab.picture("3_look")
-    assert w.running() == b"Lt0012" and w.starts == ["changed, on trial"]; await tab.press("Yes, keep it"); await tab.until(DONE); await tab.picture("4_done")
+    assert w.running() == b"Lt0013" and w.starts == ["changed, on trial"]; await tab.press("Yes, keep it"); await tab.until(DONE); await tab.picture("4_done")
     [(_, off, zone)] = w.log; assert kept(w) and zone == 0 and -.5 < off < 1, off; await tab.press("More"); text = await tab.until(NEW); await tab.picture("5_more"); assert f"Version {VERSION}. Its time is right." == text
     await tab.press("Back to Xiaomi's software"); await tab.until(XIAOMI); assert w.starts[-1] == "stock" and w.packets == len(update.package(t.small)) // 180 + 2; return "install, confirm, time set, back to the stock firmware"
 async def elsewhere(tab, w): await tab.until("Connect the clock"); assert "does not change by itself" in await tab.js("document.getElementById('summer').textContent"); return f"time zone {ZONE}: takes the version without summer time; " + await smooth(tab, w)
@@ -189,6 +189,9 @@ async def another(tab, w):
 async def far(tab, w):
     await tab.until("Connect the clock"); await tab.press("Connect"); await tab.until(FAILED, 60); assert w.clock.chip.mem == t.flash; w.troubles.clear(); await tab.press("Try again"); await tab.until(FITS); return "clock out of reach: gives up after a while and says so, goes on when it is closer"
 async def other_version(tab, w): await tab.until("Connect the clock"); await tab.press("Connect"); assert "1.1.2_0085" in await tab.until("This clock has another software version"); assert w.clock.chip.mem == t.flash; return "another version: refuses, nothing changed"
+async def a1(tab, w):
+    await tab.until("Connect the clock"); await tab.press("Connect"); assert "type A1" in await tab.until(FITS); await tab.picture("6_a1"); await tab.press("Install"); await tab.until(LOOK); await tab.press("Yes, keep it"); await tab.until(DONE)
+    m = bytearray(w.clock.chip.mem); assert w.running() == patch.VERSION and [t.start(m), t.start(m)] == ["changed"] * 2; return "display A1: says that it is new, installed"
 async def other_display(tab, w): await tab.until("Connect the clock"); await tab.press("Connect"); assert "type W3" in await tab.until("This clock has another display"); assert w.clock.chip.mem == t.flash; return "another display: refuses, nothing changed"
 async def other_model(tab, w): await tab.until("Connect the clock"); await tab.press("Connect"); await tab.until("This is a different model"); assert w.clock.chip.mem == t.flash; return "clock with other electronics: says so, although it speaks the same language"
 async def newer(tab, w):
@@ -206,10 +209,11 @@ async def drifted(tab, w):
     await tab.until("Connect the clock"); await tab.press("Connect"); text = await tab.until(NEW); assert "It is 34 seconds slow." in text or "It is 35 seconds slow." in text, text; await tab.press("Set the time"); await asyncio.sleep(1); assert "Its time is right." in await tab.until(NEW); assert w.clock.chip.mem == INSTALLED; return "clock with the new firmware, 34 s slow: says so, sets the time, writes nothing"
 async def older(tab, w): await tab.until("Connect the clock"); await tab.press("Connect"); await tab.until(NEW); await tab.press(f"Install version {VERSION}"); await tab.until(LOOK); await tab.press("Yes, keep it"); await tab.until(DONE); assert kept(w); return "clock with an older version of the new firmware: update"
 
-def earlier(): m = bytearray(t.running(2)); m[patch.VERSION_AT - t.BASE:patch.VERSION_AT - t.BASE + 6] = b"LL0010"; return bytes(m)
-SCENES = [(smooth, {}), (no, {}), (lossy, {"lose": (1, 9, 20)}), (narrow, {"mtu": 23}), (narrow, {"mtu": 23, "silent": True}), (middle, {"mtu": 185}), (stale, {"stale": True}), (forgotten, {}), (another, {}), (far, {"unreachable": 99}), (other_version, {"version": b"1.1.2_0085"}), (other_display, {"hardware": b"F2_W3"}), (other_model, {"other_model": True, "version": b"2.0.1_0060"}), (newer, {"name": "LYWSD02MMC"}), (crash, {"crash": True}),
+async def twelve(tab, w): await tab.until("Connect the clock"); await tab.press("Connect"); await tab.until(NEW); assert await tab.js("document.querySelectorAll('#buttons button').length") == (3 if "hardware" not in w.troubles else 4); return f"version 12, display {w.troubles.get('hardware', b'LN').decode()[-2:]}: {'no update offered, 13 changes nothing there' if 'hardware' not in w.troubles else 'update offered'}"
+def earlier(v=b"LL0010"): m = bytearray(t.running(2)); m[patch.VERSION_AT - t.BASE:patch.VERSION_AT - t.BASE + 6] = v; return bytes(m)
+SCENES = [(smooth, {}), (no, {}), (lossy, {"lose": (1, 9, 20)}), (narrow, {"mtu": 23}), (narrow, {"mtu": 23, "silent": True}), (middle, {"mtu": 185}), (stale, {"stale": True}), (forgotten, {}), (another, {}), (far, {"unreachable": 99}), (other_version, {"version": b"1.1.2_0085"}), (other_display, {"hardware": b"F2_W3"}), (a1, {"hardware": b"F2_A1", "mem": t.flipped(t.flash, 0x38401, 0x70)}), (other_model, {"other_model": True, "version": b"2.0.1_0060"}), (newer, {"name": "LYWSD02MMC"}), (crash, {"crash": True}),
           (in_use, {"mem": t.with_slot(t.older)}), (cancelled, {"cancelled": True}), (not_now, {}), (off, {"off": True}), (unsupported, {}), (reloaded, {"image": t.running(2, True), "mem": ON_TRIAL}), (deaf, {"image": t.running(2, True), "mem": ON_TRIAL, "deaf": True}),
-          (drifted, {"image": t.full, "mem": INSTALLED}), (older, {"image": earlier(), "mem": INSTALLED})]
+          (drifted, {"image": t.full, "mem": INSTALLED}), (older, {"image": earlier(), "mem": INSTALLED}), (twelve, {"image": earlier(b"LL0012"), "mem": INSTALLED}), (twelve, {"image": earlier(b"LL0012"), "mem": INSTALLED, "hardware": b"F2_A1"})]
 
 if ZONE != HOME: SCENES = [(elsewhere, {})]
 

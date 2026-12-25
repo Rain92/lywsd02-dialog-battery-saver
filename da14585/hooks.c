@@ -74,7 +74,8 @@ enum { D_BLINK = 8, D_HOUR = 15, D_MIN = 16, D_SEC = 17, D_FULL = 18, D_BUSY = 2
  * time of the last one; 0 at offset 0x7E: this is a transmission, not a connection. */
 #define ADV_EVENT    (*(volatile uint8_t *volatile *)0x07FD79BC)
 #define AIR_HEADER   (*(volatile uint16_t *)0x07FD601A)   /* its type (low 4 bits), address type, length */
-#define DISPLAY_BUSY (!(R16(0x50003000) & 0x80))          /* P0_7; the stock firmware never reads it */
+#define KIND         (*(volatile uint8_t *)0x07FD1A4C)    /* of display: 1 = LN, 6 = A1 */
+#define DISPLAY_BUSY (!(R16(0x50003000) & 0x80))          /* P0_7; for LN the stock firmware never reads it */
 
 #define FN(type, addr) ((type)((addr) | 1))
 #define unpack_time   FN(void (*)(uint32_t, volatile struct tm8 *), 0x07FC9026)
@@ -99,7 +100,7 @@ enum { D_BLINK = 8, D_HOUR = 15, D_MIN = 16, D_SEC = 17, D_FULL = 18, D_BUSY = 2
 #define flash_wake    FN(void (*)(void), 0x07FC1C22)
 #define flash_sleep   FN(void (*)(int), 0x07FC4E12)
 #define flash_bus_off FN(void (*)(void), 0x07FC18C8)
-#define VERSION_MARK  ((volatile uint8_t *)0x07FC3F68)      /* "LL0012", from patch.py; "Lt0012" on trial */
+#define VERSION_MARK  ((volatile uint8_t *)0x07FC3F68)      /* "LL0013", from patch.py; "Lt0013" on trial */
 #define flash_init    FN(void (*)(void), 0x07FC4D0A)
 #define flash_write   FN(int (*)(const void *, uint32_t, uint32_t), 0x07FC1B9C)
 #define stock_pads    FN(void (*)(void), 0x07FCA488)
@@ -320,7 +321,11 @@ IN(a) void on_flash_wake(void)
 	flash_wake();
 }
 
-/* ------------------------------------------------------------------------ display */
+/* ------------------------------------------------------------------------ display
+ * Clocks were built with several displays, each has its own code in the stock firmware. LN is shortened here. A1 keeps
+ * the stock code (from 0x07FCC318), only its pins after a wake-up and the new picture for a full refresh differ. */
+enum { LN = 1, A1 = 6 };
+
 IN(b) static void draw(void)
 {
 	volatile uint8_t *d = DISP;
@@ -328,9 +333,10 @@ IN(b) static void draw(void)
 	if ((d[D_MIN] == 0 || d[D_MIN] == 30) && s.shown != NOTHING && s.shown != now())
 		d[D_FULL] = 1;                /* stock: a normal update first, then this one */
 	if (d[D_FULL]) {
-		s.mute = 1;                   /* a full refresh shows the stored picture: renew it */
+		s.mute = 1;                   /* a full refresh shows the stored picture: renew it. A1 shows it and then sends the new one */
 		build_content();
-		send_content(CONTENT);
+		if (KIND == LN)
+			send_content(CONTENT);
 		s.mute = 0;
 	}
 	display_task();
@@ -434,7 +440,7 @@ IN(e) void send_waveform(const uint8_t *picture)
 	epd_send(0, 0x18);                    /* the picture follows */
 }
 
-/* The display tells when it is ready. The stock firmware waits longer, with the charge pump
+/* LN: the display tells when it is ready. The stock firmware waits longer, with the charge pump
  * running. Look when it was ready the last time, then every 10 ms. */
 IN(b) static void poll(void)
 {
@@ -534,21 +540,33 @@ IN(d) void pads(void)
 		stock_pads();
 		return;
 	}
-	R16(0x50003022) = 3;              /* P1_0 (select), P1_1 high */
-	R16(0x50003042) = 4;              /* P2_2 (reset) high */
-	R16(0x50003044) = 0x18;           /* P2_3 (data), P2_4 (clock) low */
-	R16(0x50003026) = R16(0x50003028) = 0x300;
-	R16(0x5000304A) = R16(0x5000304C) = R16(0x5000304E) = 0x300;
-	R16(0x50003014) = 0;              /* P0_7: input */
-	if (AIR[4] == 0x16 && AIR[5] == 0x95 && AIR[6] == 0xFE) {
-		AIR[11]++;
+	/*        LN              A1
+	 * P1_0   select, high    data, low
+	 * P1_1   high            clock, high
+	 * P2_2   reset, high     select, high
+	 * P2_3   data, low       low
+	 * P2_4   clock, low      reset, high
+	 * P0_7   ready           ready */
+	uint32_t a1 = KIND >> 2;          /* LN 0, A1 1 */
+	volatile uint16_t *p0 = (volatile uint16_t *)0x50003000;
+	volatile uint8_t *air = AIR;
+	__asm__("" : "+r"(p0), "+r"(air));     /* two addresses instead of one for each register: shorter */
+	volatile uint16_t *p1 = p0 + 0x10, *p2 = p0 + 0x20;
+	p1[1] = 3 - a1;                   /* high */
+	p1[2] = a1;                       /* low */
+	p2[1] = 4 + (a1 << 4);
+	p2[2] = 0x18 - (a1 << 4);
+	p1[3] = p1[4] = p2[5] = p2[6] = p2[7] = 0x300;     /* outputs */
+	p0[10] = 0;                       /* input */
+	if (air[4] == 0x16 && air[5] == 0x95 && air[6] == 0xFE) {
+		air[11]++;
 #if RARE_CONNECT
 		set_type();
 #endif
 	}
 }
 
-/* 9 bits to the display, the first says "data". The stock routine needs 0.3 ms for this. */
+/* LN: 9 bits to the display, the first says "data". The stock routine needs 0.3 ms for this. */
 IN(epd) void epd_send(uint32_t is_data, uint32_t byte)
 {
 	volatile uint16_t *p2 = (volatile uint16_t *)0x50003040;

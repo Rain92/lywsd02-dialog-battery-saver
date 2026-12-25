@@ -21,6 +21,7 @@ extern int busy_line(void);
 #define ADV_EVENT    adv_event
 #define DISPLAY_BUSY busy_line()
 #define CONTENT      ((void *)0)
+#define KIND         1              /* LN; for A1 there is test_days.py */
 #define SHOWN        shown
 #define WAVEFORM     waveform
 extern uint8_t shown[17], waveform[75];

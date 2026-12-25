@@ -29,7 +29,7 @@ enum { SPI_CLOCK = 0x800, SPI_ON = 1, SPI_8MHZ = 0x10, SPI_READY = 0x2000 };
 
 #define RAM          ((uint8_t *)0x07FC0000)
 #define PRODUCT      0x38000u                /* 70 52, addresses of both slots */
-#define DISPLAY_TYPE 0x38401u                /* upper 4 bits: 1 = LN, the changes are made for this one */
+#define DISPLAY_TYPE 0x38401u                /* upper 4 bits: 1 = LN, 6 = A1, the changes are made for these */
 #define SECTOR       4096u
 extern uint8_t IMAGE_SIZE[], MAIN_LOAD[], MAIN_START[], MAIN_END[];      /* from the linker */
 /* Two marks in the last bytes of the slot's last sector. Every installation erases them. */
@@ -171,7 +171,7 @@ __attribute__((section(".main"), noreturn, used)) void run(void)
 
 	for (int tries = 0; ok; tries++) {
 		read(DISPLAY_TYPE, &type, 1);
-		if (type >> 4 == 1 && s.stock.size == STOCK_SIZE && s.stock.crc == STOCK_CRC && s.stock.valid == 0xAA) {
+		if ((type >> 4 == 1 || type >> 4 == 6) && s.stock.size == STOCK_SIZE && s.stock.crc == STOCK_CRC && s.stock.valid == 0xAA) {
 			read(s.other + 64, RAM, STOCK_SIZE);
 			WATCHDOG = 255;
 			if (crc32(RAM, STOCK_SIZE) == STOCK_CRC)

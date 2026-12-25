@@ -57,7 +57,7 @@ void flash_wake(void) { if (!flash_on) flash_since = t10; flash_on = 1; }
 void flash_sleep(int x) { CHECK(x == 0, "mode %d", x); CHECK(!conn, "flash put to sleep during a connection"); on_flash_wake(); flash_on = 0; }
 void flash_bus_off(void) { }
 void flash_init(void) { on_flash_wake(); }
-volatile uint8_t version_mark[6] = "Lt0012"; static int confirmed;
+volatile uint8_t version_mark[6] = "Lt0013"; static int confirmed;
 int flash_write(const void *p, uint32_t a, uint32_t n) { CHECK(flash_on && n == 1 && !*(const uint8_t *)p && a == 0x1FFF0, "writes %u bytes to %x", n, a); CHECK(conn, "nobody has set the time"); confirmed++; return 1; }
 
 /* ---- transmissions */

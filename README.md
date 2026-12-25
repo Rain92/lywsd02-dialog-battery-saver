@@ -4,9 +4,9 @@
 
 You install it from your browser, over Bluetooth, in about two minutes. No wires, no opening the clock, no account. Xiaomi's software stays in the clock, and you can go back to it at any time.
 
-### ➜ [Open the installation page](https://Rain92.github.io/lywsd02-dialog-battery-saver/)
+### ➜ [Open the installation page](https://rain92.github.io/lywsd02-dialog-battery-saver/)
 
-<a href="https://Rain92.github.io/lywsd02-dialog-battery-saver/"><img src="docs/img/page.png" alt="The installation page: connect the clock, install, look at the clock, confirm" width="820"></a>
+<a href="https://rain92.github.io/lywsd02-dialog-battery-saver/"><img src="docs/img/page.png" alt="The installation page: connect the clock, install, look at the clock, confirm" width="820"></a>
 
 > [!IMPORTANT]
 > **Only for the older clock with the Dialog DA14585 chip.** The newer LYWSD02MMC with a Telink chip looks the same, but is another device inside. The installation page checks which one you have and changes nothing if it does not fit.
@@ -21,6 +21,8 @@ The label does not help: the clock this was made for says LYWSD02MMC and still h
 | Xiaomi's software | `1.1.2_0097` | `2.0.1_…` |
 | Chip | Dialog DA14585 | Telink TLSR825x |
 | On sale | from 2019 | from 2022 |
+
+Xiaomi has built in several displays that look the same. The software is made for the types **LN** and **A1**, and the installation page tells you which one your clock has. LN is thoroughly tested. **A1 is new here and has only been tried in a simulation so far.**
 
 For the newer version there is [software by pvvx](https://pvvx.github.io/LYWSD02MMC/). More about the versions: [lywsd02-atlas](https://github.com/paznip/lywsd02-atlas), [pvvx about the older one](https://pvvx.github.io/LYWSD02/).
 
@@ -40,9 +42,11 @@ For the newer version there is [software by pvvx](https://pvvx.github.io/LYWSD02
 | 5 | **Full refresh only once** | 9 seconds every half hour | 3 seconds every half hour | **0.3&nbsp;µA** | 1&nbsp;% |
 | | **Together** | **33.3&nbsp;µA** | **9.8&nbsp;µA** | **23.5&nbsp;µA** | **71&nbsp;%** |
 
-Measured with a Nordic Power Profiler Kit II on one clock, at 3 V and 25 °C: both programs, and test versions with single changes. The percentages refer to Xiaomi's software. The first two savings are good to about ±0.5 µA, the others to ±0.2, and all are rounded. [How it was measured](TECHNICAL.md#where-the-current-goes)
+Measured with a Nordic Power Profiler Kit II on one clock with the display LN, at 3 V and 25 °C: both programs, and test versions with single changes. The percentages refer to Xiaomi's software. The first two savings are good to about ±0.5 µA, the others to ±0.2, and all are rounded. [How it was measured](TECHNICAL.md#where-the-current-goes)
 
 **What does that mean in months?** The clock this was made for ran for about 10 months on two CR2032. With 9.8 instead of 33.3 µA that becomes about 34 months. That is calculated, nobody has tried it for that long yet.
+
+**With the display A1** the first three changes are the same. The display itself goes on with Xiaomi's code for this type: change 4 is missing there, and a full refresh takes two pictures instead of four. How much current such a clock needs has not been measured yet.
 
 ### The changes in detail
 
@@ -56,7 +60,7 @@ To make room for the new code, the messages for Xiaomi's developers were removed
 
 ### What else is better
 
-- **Weak batteries:** Xiaomi's software lets the display stand still when the batteries are down to 2.3 V. The new one works down to 2.1 V, so the clock can use more of what is in them. This is not part of the calculation above.
+- **Weak batteries** (display LN): Xiaomi's software lets the display stand still when the batteries are down to 2.3 V. The new one works down to 2.1 V, so the clock can use more of what is in them. This is not part of the calculation above.
 - **Summer time** changes by itself, in time zones that change like Central European Time.
 - **History:** after more than 10 days without batteries, Xiaomi's software erases the history, the settings and the pairing with the app. The new one keeps them.
 
@@ -72,7 +76,7 @@ To make room for the new code, the messages for Xiaomi's developers were removed
 
 You need an **Android phone or a computer** with Bluetooth, and **Chrome or Edge**. iPhones and iPads do not work, because Apple's browsers cannot use Bluetooth. On Linux, Web Bluetooth has to be switched on first, the page tells you how.
 
-1. Put the clock next to your phone or computer and open the [installation page](https://Rain92.github.io/lywsd02-dialog-battery-saver/).
+1. Put the clock next to your phone or computer and open the [installation page](https://rain92.github.io/lywsd02-dialog-battery-saver/).
 2. Press **Connect** and choose `LYWSD02`.
 3. Press **Install** and wait until the clock restarts.
 4. Look at the clock. Does it show the time properly? Press **Yes, keep it**. The page also sets the time.
@@ -85,9 +89,9 @@ Everything happens between your browser and the clock, the page sends nothing to
 
 ## How well is it tested?
 
-So far with **one clock** and **one computer** (Linux). There it was installed, confirmed, removed and interrupted on purpose, and the clock's whole memory was compared every time. Simulated clocks have run for many days, and the changes were tested against Xiaomi's original code in an emulator.
+So far with **one clock** (display LN) and **one computer** (Linux). There it was installed, confirmed, removed and interrupted on purpose, and the clock's whole memory was compared every time. Simulated clocks have run for many days, and the changes were tested against Xiaomi's original code in an emulator.
 
-**Not tried yet:** other clocks, Android, Windows, macOS, and Xiaomi's app after the installation. If you try one of them, please [write how it went](https://github.com/Rain92/lywsd02-dialog-battery-saver/issues), also when everything worked. You use it at your own risk.
+**Not tried yet:** the display A1 on a real clock, other clocks, Android, Windows, macOS, and Xiaomi's app after the installation. If you try one of them, please [write how it went](https://github.com/Rain92/lywsd02-dialog-battery-saver/issues), also when everything worked. You use it at your own risk.
 
 ## For the curious
 

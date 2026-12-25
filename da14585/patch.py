@@ -17,7 +17,7 @@ AREAS = {"a": (0x07FCE720, 0x07FCE92C), "b": (0x07FCD930, 0x07FCDAD4), "c": (0x0
 DEBUG_TEXT = b"\x1b["                      # each text area starts like this
 SLOT_AT = 0x07FC4614                       # the slot that a wireless update replaces
 TRIAL_AT = AREAS["f"][0]                   # variable "trial" in hooks.c
-VERSION_AT, VERSION = 0x07FC3F68, b"LL0012" # start of the manufacturer name (characteristic 2A29): which firmware is running
+VERSION_AT, VERSION = 0x07FC3F68, b"LL0013" # start of the manufacturer name (characteristic 2A29): which firmware is running
 
 
 def bl(at, to):
@@ -116,8 +116,9 @@ def build(app, adv=10.0, night=0, short=False, rare=False, ppm=0.0, summer=False
     call(0x07FC1C58, 0x07FC1C22, "on_flash_wake")
     call(0x07FC4C20, 0x07FCA488, "pads")
 
-    # display (type 1 panel)
     call(0x07FC8216, 0x07FCADD6, "display_gate")
+
+    # Display LN. All these places are only for this kind, A1 goes on with the code of the stock firmware
     call(0x07FCA8D6, 0x07FCB8C4, "display_on")                                    # before a normal update
     put(0x07FCB1D2, bytes.fromhex("70b5"), struct.pack("<H", 0xE000 | (sym["epd_send"] - 0x07FCB1D6) >> 1 & 0x7FF))
     call(0x07FCA6E2, 0x07FC3DC0, "display_wait")                                  # after a normal refresh
@@ -126,7 +127,7 @@ def build(app, adv=10.0, night=0, short=False, rare=False, ppm=0.0, summer=False
     call(0x07FCA4EE, 0x07FC3DC0, "display_done")
     # A full refresh is complete: switch the display off. Stock repeats the picture first and
     # sends "off" 0.1 s later, which the busy display ignores until the next update.
-    put(0x07FCA560, bytes.fromhex("052007040a0406"), bytes.fromhex("05200704040406"))
+    put(0x07FCA57A, bytes.fromhex("02d0"), bytes.fromhex("f5d0"))                  # beq to "send the picture" -> to "switch off"
     put(0x07FCB940, bytes.fromhex("01490120"), bytes.fromhex("01490020"))
     # Send waveform and picture: the new picture is on the stack: add r0,sp,#16; bl send_waveform; nop x 3
     put(0x07FCB708, bl(0x07FCB708, 0x07FCB226) + bytes.fromhex("18210020") + bl(0x07FCB710, 0x07FCB1D2),
