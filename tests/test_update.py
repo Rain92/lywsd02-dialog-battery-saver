@@ -99,9 +99,42 @@ def boot(chip, known={}):
 def load(chip):
     moved = lambda a: a - 0x07FC01A0 + 0x07FD6000                # it copies itself there first
     p = Program(flash[8:8 + struct.unpack(">H", flash[6:8])[0]], chip); p.bus(*map(moved, (0x07FC0982, 0x07FC08DC, 0x07FC08EA, 0x07FC09D6))); p.u.mem_map(0, 0x18000)
-    p.u.emu_start(0x07FC00A0 | 1, 0x07FD69BA)                    # up to its main program
-    p.at(moved(0x07FC0554), lambda to, a, n, _: (p.u.mem_write(to, bytes(chip.mem[a:a + n])), p.ret(n)))      # reading, faster
+    load.wrote = wrote = watch(p.u); p.u.emu_start(0x07FC00A0 | 1, 0x07FD69BA)      # up to its main program
+    p.at(moved(0x07FC0554), lambda to, a, n, _: (p.u.mem_write(to, bytes(chip.mem[a:a + n])), wrote.update(range(to % BASE, to % BASE + n)), p.ret(n)))      # reading, faster
     assert p.call(moved(0x07FC01A0)) == 0; return p.peek(0, SIZE)
+
+def watch(u):
+    """Collects where a program writes into the RAM, which is also at 0 after a restart"""
+    wrote = set(); f = lambda _, __, a, n, *___: wrote.update(range(a % BASE, a % BASE + n))
+    for a in (0, BASE): u.hook_add(UC_HOOK_MEM_WRITE, f, begin=a, end=a + 0x17FFF)
+    return wrote
+
+def boot_rom(chip):
+    """The chip's own program from the reset on, with a model of clocks, pins and SPI. It looks for somebody at the pins and then takes the boot loader from the flash memory -> the RAM, where it wrote"""
+    u = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS); put = lambda a, v: u.mem_write(a, struct.pack("<H", v)); get = lambda a: struct.unpack("<H", u.mem_read(a, 2))[0]
+    for a, n, what in ((0, 0x20000, rom), (0x07F00000, 0x20000, rom), (0x07F40000, 0x10000, b""), (0x07F80000, 0x10000, (BK / "stock_otp_1.bin").read_bytes()), (BASE, 0x18000, b"\xa5" * 0x18000), (0x40000000, 0x10000, b""), (0x50000000, 0x10000, b""), (0xE000E000, 0x1000, b"")):
+        u.mem_map(a, n); u.mem_write(a, what)
+    wrote = watch(u); p0, said, asked, done, late = [0xFFFF], [0xFF], [0], [], struct.unpack_from("<I", rom, 0xD0C)[0]
+    def look(_, __, a, *___):
+        v = get(a)
+        if a == 0x50000014: p = get(0x50000010); put(a, 0xD0 | (4 if p & 2 else 8) | (1 if p & 4 else 2))      # power is where it was asked for, the crystal is ready
+        if a == 0x5000000A: put(a, v & 31 | {0: 0x80, 1: 0x40}.get(v & 3, 0x20))      # the chosen clock runs
+        if a == 0x50001014: put(a, 0x60)                         # serial port: everything sent, nothing received
+        if a == 0x50001200: put(a, v | 0x2000)                   # SPI: ready
+        if a == 0x50001202: put(a, said[0])
+    def set_(_, __, a, n, v, ___):
+        if a == 0x50001202: said[0] = chip.byte(v & 255) if chip.sent is not None and [get(0x50003006 + 2 * n) & 31 for n in (0, 5, 6)] == [7, 5, 6] else 0xFF      # clock, in, out at the pins of this board
+        if 0x50003000 <= a <= 0x50003004:
+            p0[0] = {0: v, 2: p0[0] | v, 4: p0[0] & ~v}[a & 7]
+            if p0[0] & 8 and chip.sent is not None: chip.deselect()
+            if not p0[0] & 8 and chip.sent is None: chip.select()
+        if a == 0x50000012 and v & 0x8000: done.append(v & 3); u.emu_stop()
+    def wait(*_):                                                # the timer says that nobody has answered in time
+        asked[0] += 1
+        if asked[0] % 400 == 0: u.mem_write(late, b"\1\0\0\0")
+    u.hook_add(UC_HOOK_MEM_READ, look, begin=0x50000000, end=0x5000FFFF); u.hook_add(UC_HOOK_MEM_WRITE, set_, begin=0x50000000, end=0x5000FFFF); u.hook_add(UC_HOOK_MEM_READ, wait, begin=late, end=late + 3)
+    sp, pc = struct.unpack("<II", rom[:8]); u.reg_write(UC_ARM_REG_SP, sp); u.emu_start(pc | 1, STOP, count=30_000_000); assert done == [2], f"does not start a program from the RAM: {done}"
+    return bytes(u.mem_read(BASE, 0x18000)), wrote
 
 
 class Starter(Program):
@@ -397,7 +430,14 @@ def never_ready():
         u.emu_start(0x07FCC448 | 1, STOP, count=limit); return u.reg_read(UC_ARM_REG_PC) == STOP, struct.unpack("<H", u.mem_read(0x50003100, 2))[0]
     r = [waits(stock, 3_000_000), waits(full, 20_000_000), waits(full, 30_000_000)]; yield r == [(False, 0), (False, 200), (True, 200)], f"display A1 that never gets ready: {r}"
 
-JOBS = [(loader,), (never_ready,), (complete, "stock firmware, slot 2 empty", full, 290), (complete, "changed firmware, slot 2 in use", full, 290), *((complete, n, small, len(small_package) // 244 + 1) for n in SITUATIONS),
+def before_us():
+    """Both run before starter.c at every restart. The note about a crash and the time of the program before must survive them"""
+    n = struct.unpack(">H", flash[6:8])[0]; got, first = boot_rom(Chip(flash)); yield got[:n] == flash[8:8 + n], f"the chip's ROM starts the boot loader, {n} bytes"
+    load(Chip(with_slot(small))); second = load.wrote; keep = {**{patch.NOTE_AT - BASE + i: "note" for i in range(12)}, **{0x14660 + i: "time" for i in range(4)}}
+    def parts(s): e = sorted(s); a = [x for x in e if x - 1 not in s]; b = [x for x in e if x + 1 not in s]; return ", ".join(f"{BASE + x:08x} to {BASE + y:08x}" for x, y in zip(a, b) if y - x > 200)
+    lost = {keep[x] for x in (first | second) & keep.keys()}; yield not lost and len(small) <= len(second), f"   it writes to {parts(first)}, the boot loader to {parts(second)}: note and time of a crash survive{f', NOT {lost}' if lost else ''}"
+
+JOBS = [(loader,), (before_us,), (never_ready,), (complete, "stock firmware, slot 2 empty", full, 290), (complete, "changed firmware, slot 2 in use", full, 290), *((complete, n, small, len(small_package) // 244 + 1) for n in SITUATIONS),
         *((lost, n, package, 100) for n in list(SITUATIONS)[:2]), *((lost, n, small_package, k) for n in SITUATIONS for k in (1, 9)), *((refused, n) for n in list(SITUATIONS)[:2]), (protected,), (removing,), (strange,), (narrow, 23, package), (narrow, 100, package), (narrow, 23, small_package),
         (trial, 2), (trial, 1), (later, 2), (later, 1), *((doubt, x) for x in DOUBTS), *((disturbed, n, sure, k) for n in (2, 1) for sure in (True, False) for k in range(PARTS)), (free_of_stock,)]
 def run(i):

@@ -163,7 +163,7 @@ Needed: `arm-none-eabi-gcc`, Python 3 (for the installation page also `pip insta
   The same happens when display or program are not as expected. If the flash memory cannot be written, it starts Xiaomi's firmware from RAM.
 - **When the program stops on trial**, because it hangs, fails or is restarted in another way, it starts once more in a careful variant. That sets the pins after every wake-up as slowly as Xiaomi's firmware (2 ms longer) and never sends the flash memory to sleep. It needs about 3.5 µA more (calculated): about 2 years with a set of batteries.
   If a phone confirms this variant, the clock keeps it. If it stops as well, Xiaomi's firmware starts. When a confirmed program hangs or fails some day, the clock runs in the careful variant until its next start.
-- **The reason** stands in the manufacturer name in place of `changed`, until the next start: a letter and two numbers of 21 bits, 6 bits in each character. The page and `update.py` translate it.
+- **The reason** stands in the manufacturer name in place of `changed`, until the next start: a letter and two numbers of 21 bits, 6 bits in each character. The page and `update.py` translate it. The place of a crash comes from a note in the RAM. It survives the restart: the chip's ROM and the boot loader do not write there (`tests/test_update.py` runs both).
 
   | | what happened | numbers |
   |---|---|---|
