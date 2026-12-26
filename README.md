@@ -48,7 +48,7 @@ Measured with a Nordic Power Profiler Kit II on one clock with the display LN, a
 
 **With the display A1**, on a second clock: 32.9&nbsp;µA with Xiaomi's software and **8.3&nbsp;µA** with this one. That is about a quarter, or 39 months calculated in the same way.
 
-**With the other displays** the first three changes are the same. The display itself goes on with Xiaomi's code for its type. With A1 the program no longer keeps asking whether the display is ready, two unnecessary waits are gone, and a full refresh takes two pictures instead of four. With WF, W2 and W3 change 4 is missing, and a full refresh takes three pictures. How much current those three need has not been measured.
+**With the other displays** the first three changes are the same. The display itself goes on with Xiaomi's code for its type. With A1 the program no longer keeps asking whether the display is ready, two unnecessary waits are gone, and a full refresh takes two pictures instead of four. WF is switched off as soon as it says that it is ready: after about 1.2 seconds, as [hsw has measured on a real one](https://github.com/hsw/LYWSD02-open/blob/main/docs/eink-controller.md), instead of 2.5. With W2 and W3 change 4 is missing, because nobody has measured these two. With all three a full refresh takes three pictures instead of four. How much current they need is not known.
 
 ### The changes in detail
 
@@ -92,6 +92,8 @@ Everything happens between your browser and the clock, the page sends nothing to
 ## How well is it tested?
 
 So far it runs on **two clocks** (displays LN and A1), installed from **one computer** (Linux). There it was installed, confirmed, removed, interrupted and made to hang on purpose, and the clock's whole memory was compared afterwards. Simulated clocks have run for many days, and the changes were tested against Xiaomi's original code in an emulator.
+
+The two real clocks had versions up to 16. Version 17 changes only the waiting time of the display WF. With the other displays it behaves like version 16 in the emulator, wake-up for wake-up. It has not run on a real clock yet.
 
 Xiaomi has built version 1.1.2_0097 more than once. The two builds that are known, from April and September 2021, both work, with A1 on a real clock. On an unknown one the new software does not start: the clock goes back to Xiaomi's software by itself, and the page says why.
 

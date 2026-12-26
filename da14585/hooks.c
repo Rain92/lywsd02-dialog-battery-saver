@@ -76,7 +76,8 @@ enum { D_BLINK = 8, D_HOUR = 15, D_MIN = 16, D_SEC = 17, D_FULL = 18, D_BUSY = 2
 #define ADV_EVENT    (*(volatile uint8_t *volatile *)0x07FD79BC)
 #define AIR_HEADER   (*(volatile uint16_t *)0x07FD601A)   /* its type (low 4 bits), address type, length */
 #define KIND         (*(volatile uint8_t *)0x07FD1A4C)    /* of display: 0 = WF, 1 = LN, 2 = W2, 3 = W3, 6 = A1 */
-#define DISPLAY_BUSY (!(R16(0x50003000) & 0x80))          /* P0_7; for LN the stock firmware never reads it */
+#define DISPLAY_BUSY (!(R16(0x50003000) & 0x80))          /* P0_7; the stock firmware reads it only for A1 */
+#define SECOND_PASS  (*(volatile uint8_t *)0x07FD1A4D)    /* WF, W2, W3: a full refresh shows the picture inverted first (0), then right (1) */
 #define WATCHDOG     R16(0x50003100)                      /* x 10 ms until it restarts the clock */
 
 #define FN(type, addr) ((type)((addr) | 1))
@@ -103,7 +104,7 @@ enum { D_BLINK = 8, D_HOUR = 15, D_MIN = 16, D_SEC = 17, D_FULL = 18, D_BUSY = 2
 #define flash_wake    FN(void (*)(void), 0x07FC1C22)
 #define flash_sleep   FN(void (*)(int), 0x07FC4E12)
 #define flash_bus_off FN(void (*)(void), 0x07FC18C8)
-#define VERSION_MARK  ((volatile uint8_t *)0x07FC3F68)      /* "LL0016", from patch.py; "Lt0016" on trial */
+#define VERSION_MARK  ((volatile uint8_t *)0x07FC3F68)      /* "LL0017", from patch.py; "Lt0017" on trial */
 #define flash_init    FN(void (*)(void), 0x07FC4D0A)
 #define flash_write   FN(int (*)(const void *, uint32_t, uint32_t), 0x07FC1B9C)
 #define stock_pads    FN(void (*)(void), 0x07FCA488)
@@ -117,18 +118,19 @@ enum { WF, LN, W2, W3, A1 = 6 };
 
 #define NOTHING 0xFFFF
 #define TICKS(frames) ((frames) * 102 / 100 + 5)          /* x 10 ms, estimate */
+#define WF_TAKES 120                                      /* measured by hsw, see wf_wait() */
 _Static_assert(!((WHITE_FRAMES | WHITE_WARM | BLACK_FRAMES) & 1), "even numbers of frames only");
-enum { BOTH, WHITEN, BLACKEN };                           /* what an update does */
+enum { BOTH, WHITEN, BLACKEN, ON_WF };                    /* what an update does */
 static struct {
 	void (*next)(void);      /* display_wait(): what follows */
 	uint16_t shown;          /* hour and minute on the display */
 	uint8_t step;            /* seconds until the next heartbeat */
 	uint8_t want_sync, draw_waits, mute, running;
-	uint8_t refresh[3];      /* how long the display takes with WHITE_FRAMES, x 10 ms, learned */
-	uint8_t less;            /* so much less this time: frames left out */
+	uint8_t refresh[4];      /* how long the display takes, x 10 ms, learned. LN: with WHITE_FRAMES, for BOTH, WHITEN, BLACKEN. WF: the last one */
 	uint8_t kind, learn, polls, polls_left, tries;
 	uint8_t open;            /* so many more minutes it is easy to connect */
 	uint8_t adv[23];
+	uint8_t less;            /* LN: so much less this time, frames left out. Behind adv: the code for adv stays shorter */
 #if SUMMER_TIME
 	uint8_t autumn;          /* already 3:00 -> 2:00 tonight */
 #endif
@@ -142,7 +144,7 @@ static struct {
 #endif
 } s IN(d.state) = { .shown = NOTHING, .step = 1,
                  .open = 10, .a1_takes = 69,
-                 .refresh = { TICKS(WHITE_FRAMES + BLACK_FRAMES), TICKS(WHITE_FRAMES), TICKS(BLACK_FRAMES) } };
+                 .refresh = { TICKS(WHITE_FRAMES + BLACK_FRAMES), TICKS(WHITE_FRAMES), TICKS(BLACK_FRAMES), WF_TAKES } };
 
 /* Does the flash memory chip have to be sent to sleep? The careful variant of starter.c keeps this at 0. */
 uint8_t flash_awake IN(f.awake) = 1;
@@ -344,7 +346,7 @@ IN(a) void on_flash_wake(void)
 
 /* ------------------------------------------------------------------------ display
  * Clocks were built with several displays, with three drivers in the stock firmware. The one of LN is shortened here, the
- * others stay as they are (A1; WF, W2 and W3, with the pins of LN). The difference is the full refresh. LN: shows the stored picture, which can be renewed before. A1: shows the last picture and then the new one.
+ * others stay as they are (A1; WF, W2 and W3, with the pins of LN), only the waiting is shorter for A1 and WF. Another difference is the full refresh. LN: shows the stored picture, which can be renewed before. A1: shows the last picture and then the new one.
  * WF, W2, W3: shows the last picture, so they need an update first, as the stock firmware does it for all of them. */
 
 IN(b) static void draw(void)
@@ -465,12 +467,12 @@ IN(e) void send_waveform(const uint8_t *picture)
 	epd_send(0, 0x18);                    /* the picture follows */
 }
 
-/* LN: the display tells when it is ready. The stock firmware waits longer, with the charge pump
+/* LN and WF: the display tells when it is ready. The stock firmware waits longer, with the charge pump
  * running. Look when it was ready the last time, then every 10 ms. */
 IN(b) static void poll(void)
 {
 	/* never much shorter than normal, even if the busy line fails */
-	static const uint8_t least[3] = { TICKS(WHITE_FRAMES + BLACK_FRAMES) * 7 / 8, TICKS(WHITE_FRAMES) * 7 / 8, TICKS(BLACK_FRAMES) * 7 / 8 };
+	static const uint8_t least[4] = { TICKS(WHITE_FRAMES + BLACK_FRAMES) * 7 / 8, TICKS(WHITE_FRAMES) * 7 / 8, TICKS(BLACK_FRAMES) * 7 / 8, WF_TAKES * 7 / 8 };
 	uint8_t *r = &s.refresh[s.kind];
 
 	if (DISPLAY_BUSY && s.polls_left) {
@@ -681,6 +683,33 @@ IN(f) void a1_ready(void)
 		WATCHDOG = 200;
 }
 #endif
+
+/* ------------------------------------------------------------------------ display WF
+ * Version 1.1.2_0087 of the stock firmware waited 2 s after a picture and 2.5 and 2 s in a full refresh. 1.1.2_0097 waits 2.5 s and
+ * twice 4 s, with the same waveform: as long as W2 needs. hsw has measured a real WF (github.com/hsw/LYWSD02-open): busy for 1.2 s, in a
+ * full refresh for 2.45 and 1.5 s, on the same line as LN. Here: off as soon as it says that it is ready, at the latest when 1.1.2_0097
+ * would do it. */
+IN(w) uint8_t wf_wait(uint32_t ticks, void (*next)(void))
+{
+	if (KIND != WF || connected())    /* nobody has measured W2 and W3 */
+		return timer_start(ticks, next);
+	uint32_t first = SECOND_PASS ? 145 : 240, n = 3000;
+
+	s.kind = ON_WF;
+	s.learn = ticks == 250;           /* otherwise 400: full refresh */
+	if (s.learn)
+		first = s.refresh[ON_WF];
+	while (!DISPLAY_BUSY)             /* it says "busy" at once. If not, this line does not work here: the time of 1.1.2_0087 */
+		if (!--n) {
+			first = s.learn ? 200 : ticks;
+			s.learn = 0;
+			break;
+		}
+	s.next = next;
+	s.polls = 0;
+	s.polls_left = ticks - first;     /* at most 255 */
+	return timer_start(first, poll);
+}
 
 /* LN: 9 bits to the display, the first says "data". The stock routine needs 0.3 ms for this. */
 IN(epd) void epd_send(uint32_t is_data, uint32_t byte)

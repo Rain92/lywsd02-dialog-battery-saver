@@ -111,7 +111,7 @@ const BEGIN = 0x13000002, END = 0xfe000000, RESTART = 0xfd000000, STARTED = 0x10
 const NEEDS = '1.1.2_0097', PATIENCE = 300;                                  // seconds until it gives up connecting
 const SIMULATED = ' So far this type has only been tried in a simulation, so look at the display closely before you keep the new software.';
 const DISPLAYS = {                                                            // it fits these. since: the last version that changed something for this type
-  LN: { since: 12, note: '' }, A1: { since: 16, note: '' }, WF: { since: 14, note: SIMULATED }, W2: { since: 14, note: SIMULATED }, W3: { since: 14, note: SIMULATED } };
+  LN: { since: 12, note: '' }, A1: { since: 16, note: '' }, WF: { since: 17, note: SIMULATED }, W2: { since: 14, note: SIMULATED }, W3: { since: 14, note: SIMULATED } };
 
 const $ = id => document.getElementById(id), wait = ms => new Promise(r => setTimeout(r, Math.max(0, ms)));
 const number = (value, bytes) => Uint8Array.from({ length: bytes }, (_, i) => Math.floor(value / 256 ** i) % 256);

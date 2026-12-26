@@ -88,10 +88,12 @@ Clocks were built with several displays that look the same. The type is in the u
 |---|---|---|---|---|---|
 | LN | 1 | its own | its own | 1.5 s per picture | yes |
 | A1 | 6 | its own | its own | first build: 1.5 s per picture; second build: looks every 30 ms whether it is ready | yes |
-| WF, W2, W3 | 0, 2, 3 | as LN | the same for these three, not as LN | 2.5 s per picture; a full refresh shows the picture inverted first and takes 8.5 s. The three differ only in the voltage tables for the ink | in the simulation |
+| WF, W2, W3 | 0, 2, 3 | as LN | the same for these three, not as LN | 2.5 s per picture; a full refresh shows the picture inverted first and takes 8.5 s. The three differ only in the voltage tables for the ink: 50 frames for a picture with WF, 102 with W2, 58 with W3 | in the simulation |
 | W4, W5, A2, A3, A4, W6 | 4, 5, 7, 8, 9, 10 | – | – | only the names are there, nothing is ever sent to the display. A clock with one of these must have another version of Xiaomi's firmware | no |
 
 Found by running the original with each type in the emulator. What the letters stand for is not known.
+
+Xiaomi's version 1.1.2_0087 from December 2020 had one program for LN and another one for WF. W2, W3 and A1 came with 1.1.2_0097 ("Increase screen compatibility"). The newer clocks with a Telink chip have the display A1: both of Xiaomi's programs for them, 2.0.1_0060 and 2.0.1_0021, contain the name `F3_A1` and the same table of segments.
 
 | | LN | WF, W2, W3 | A1 |
 |---|---|---|---|
@@ -104,13 +106,15 @@ Found by running the original with each type in the emulator. What the letters s
 | driver in the original (first build) | from 0x07FCB144 | from 0x07FCB950 | from 0x07FCC318 |
 | full refresh, original | update, refresh, the picture twice again | update, refresh, the picture again | update, refresh, the picture twice again |
 | full refresh, changed | refresh with the new picture | update, refresh | refresh with the last picture, the new one |
-| pump on per minute, original and changed | 1.9 and 1.4 s | 3.1 and 2.9 s | 1.9 (first build) or 1.0 (second build) and 0.9 s |
+| pump on per minute, original and changed | 1.9 and 1.4 s | WF: 3.1 and 1.5 s; W2, W3: 3.1 and 2.9 s | 1.9 (first build) or 1.0 (second build) and 0.9 s |
 
-The last line comes from a simulation of two hours with values as in a room. A picture takes 1.2 s there, with A1 0.69 s and a full refresh 1.73 s, as measured on a real one at 26 °C.
+The last line comes from a simulation of two hours with values as in a room. A picture takes 1.2 s there with LN and WF, with A1 0.69 s and a full refresh 1.73 s, as measured on a real one at 26 °C.
 
 - **LN** has the most changes, see [How it works](#how-it-works).
 - **The others** keep Xiaomi's drivers, the changed program only calls them once a minute, with fresh values. Transmissions, sensor, time chip and flash memory are the same as with LN. `tests/test_days.py` lets Xiaomi's drivers and the changes run for hours in the emulator, with a model of each display at the pins above, and compares the
   picture of every minute. **WF, W2 and W3 have not run on a real clock yet.**
+- **Waiting for WF:** version 1.1.2_0087 waited 2 s after a picture, and 2.5 and 2 s in a full refresh. 1.1.2_0097 waits 2.5 s and twice 4 s with the same waveform, probably because of W2: its 102 frames take about 2.4 s (calculated). [hsw](https://github.com/hsw/LYWSD02-open/blob/main/docs/eink-controller.md) has measured a real WF. It was ready after 1.2 s, in a full refresh after 2.45 and 1.5 s, and says so
+  at P0_7 like LN. Now the program switches it off then, at the latest when 1.1.2_0097 would. When P0_7 does not say "busy" right after the start of a picture, the program does not trust it and waits as long as 1.1.2_0087 did, 2 s. Switching off that early has been done on real clocks with LN and A1, but not yet with WF. W2 and W3 keep Xiaomi's waiting times.
 - **Waiting for A1:** an update takes 0.7 s, in the cold longer. Xiaomi's second build wakes the chip up every 30 ms to look whether the display is ready. All these looks together need more current than the display. Now the program waits as long as the last time before it looks.
   And at the beginning of each update Xiaomi's firmware waits twice for 10 ms, awake. That is needed when the batteries were just inserted. Later the display says at once that it is ready, and the program goes on.
 - **Two gaps in Xiaomi's drivers for A1** are closed. First build: if the display is not ready 1.5 s after a picture, the charge pump runs until the next update; now the program looks again. It also waits for the display without end before a picture, so until the watchdog restarts the clock; now it gives up after about 3 s.
@@ -182,7 +186,7 @@ Needed: `arm-none-eabi-gcc`, Python 3 (for the installation page also `pip insta
 ## Installation page and trial
 `docs/index.html` is a single file that loads nothing from elsewhere. It uses Web Bluetooth: Chrome or Edge on Android, Windows, macOS, ChromeOS; Linux needs `chrome://flags/#enable-experimental-web-platform-features`. On a computer it also works when you save the file and open it from the disk.
 
-- **Which clocks:** the page looks at the name, the update service, the firmware version and the display type before it writes anything. Whether Xiaomi's app offers 1.1.2_0097 to clocks with an older version is not known. It fits all types that this firmware can draw on, see [Displays](#displays).
+- **Which clocks:** the page looks at the name, the update service, the firmware version and the display type before it writes anything. In December 2026 Xiaomi's server offered 1.1.2_0097 (the build from April 2021) in the region China, 1.1.2_0087 in Singapore and Taiwan, and nothing in the other regions. It fits all types that this firmware can draw on, see [Displays](#displays).
 - **Without Xiaomi's code:** the page contains only the changes and a small program that applies them (`patch.py --starter`, `da14585/starter.c`), about 8 kB for both builds. That goes into the free slot instead of a complete program. At every start it reads Xiaomi's program from the other slot into RAM, checks it, changes it there and starts it like the boot loader does.
   The transfer takes about 10 seconds; a start takes as long as with a complete program (measured: 1.2 s until the firmware runs).
 - **On trial:** the first start leaves a note in the flash memory. The installation stays only when a phone has set the time after that, as the page does when somebody has confirmed that the clock works. If the clock starts again without it because its batteries were out, the program makes itself invalid and Xiaomi's firmware starts.
@@ -200,8 +204,8 @@ Needed: `arm-none-eabi-gcc`, Python 3 (for the installation page also `pip insta
   | `D` | unknown display | type |
   | `W` | the flash memory cannot be written | |
 - **Disturbed readings**, for example with weak batteries: the program repeats them, and writes only when it is certain which slot it is in. The tests falsify each of its short readings, one after the other, and start twice each time: Xiaomi's firmware is never touched, and a confirmed installation stays.
-- **Which firmware is running:** the manufacturer name (characteristic 0x2A29) is `LL0016 changed` or `LL0016 careful`, with `Lt` on trial. It is `miaomiaoce.com` with Xiaomi's firmware, or `Lx0016` with a reason when that has just taken over.
-- **Done with two real clocks** (displays LN and A1, first and second build), in Chromium on Linux: installed (16 to 57 s from the click to the question whether the display is right, one to two minutes until everything is done), confirmed, power off during the trial, whole flash memory compared. With LN also back to Xiaomi's firmware and both versions (with and without summer time).
+- **Which firmware is running:** the manufacturer name (characteristic 0x2A29) is `LL0017 changed` or `LL0017 careful`, with `Lt` on trial. It is `miaomiaoce.com` with Xiaomi's firmware, or `Lx0017` with a reason when that has just taken over.
+- **Done with two real clocks** (displays LN and A1, first and second build; up to version 16, version 17 changes only WF), in Chromium on Linux: installed (16 to 57 s from the click to the question whether the display is right, one to two minutes until everything is done), confirmed, power off during the trial, whole flash memory compared. With LN also back to Xiaomi's firmware and both versions (with and without summer time).
   With A1 a program that hangs on purpose: the watchdog restarted the clock, it hung again in the careful variant, and 45 s after the installation the clock was back with Xiaomi's firmware, with the right place in the log.
 
 ## Wireless update

@@ -4,7 +4,7 @@ receiver, the boot loader and starter.c run as in test_update.py (needs backup/ 
 
   test_installer.py [SCREENSHOT_DIRECTORY] [--second-clock]
 """
-import asyncio, base64, contextlib, io, json, multiprocessing, os, struct, subprocess, sys, tempfile, time, traceback, zlib
+import asyncio, base64, contextlib, io, json, multiprocessing, os, re, struct, subprocess, sys, tempfile, time, traceback, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock, Thread
@@ -239,11 +239,15 @@ async def drifted(tab, w):
     await tab.until("Connect the clock"); await tab.press("Connect"); text = await tab.until(NEW); assert "It is 34 seconds slow." in text or "It is 35 seconds slow." in text, text; await tab.press("Set the time"); await tab.until(NEW, has="Its time is right."); assert w.clock.chip.mem == INSTALLED; return "clock with the new firmware, 34 s slow: says so, sets the time, writes nothing"
 async def older(tab, w): await tab.until("Connect the clock"); await tab.press("Connect"); await tab.until(NEW); await tab.press(f"Install version {VERSION}"); await tab.until(LOOK); await tab.press("Yes, keep it"); await tab.until(DONE); assert kept(w); return "clock with an older version of the new firmware: update"
 
-async def twelve(tab, w): await tab.until("Connect the clock"); await tab.press("Connect"); await tab.until(NEW); assert await tab.js("document.querySelectorAll('#buttons button').length") == (3 if w.troubles["hardware"] == b"F2_LN" else 4); return f"version 12, display {w.troubles['hardware'].decode()[-2:]}: {'no update offered, nothing has changed there' if w.troubles['hardware'] == b'F2_LN' else 'update offered'}"
+async def offered(tab, w):
+    """An older version of the new firmware: is the newest offered? Only when something has changed for this display since then"""
+    await tab.until("Connect the clock"); await tab.press("Connect"); text = await tab.until(NEW); buttons = await tab.js("[...document.querySelectorAll('#buttons button')].map(b => b.textContent).join('|')")
+    v, kind, want = int(re.search(r"Version (\d+)", text)[1]), w.troubles["hardware"].decode()[-2:], w.troubles["offer"]; assert (f"Install version {VERSION}" in buttons) == want and len(buttons.split("|")) == 3 + want, buttons
+    return f"version {v}, display {kind}: {'update offered' if want else 'no update offered, nothing has changed there'}"
 def earlier(v=b"LL0010"): m = bytearray(t.running(2)); m[t.NAME:t.NAME + 6] = v; return bytes(m)
 SCENES = [(smooth, {}), (no, {}), (lossy, {"lose": (1, 9, 20)}), (narrow, {"mtu": 23}), (narrow, {"mtu": 23, "silent": True}), (middle, {"mtu": 185}), (stale, {"stale": True}), (forgotten, {}), (another, {}), (far, {"unreachable": 99}), (other_version, {"version": b"1.1.2_0085"}), (other_display, {"hardware": b"F2_W4"}), *((simulated, {"hardware": b"F2_" + name, "mem": t.flipped(t.flash, 0x38401, t.flash[0x38401] & 0xF0 ^ n << 4)}) for name, n in t.FITTING if name != OWN), (other_model, {"other_model": True, "version": b"2.0.1_0060"}), (newer, {"name": "LYWSD02MMC"}), (crash, {"crashes": [HANGS]}), (crash_twice, {"crashes": [HANGS, FAILS]}), (no_reason, {"crashes": [HANGS, HANGS], "again": True}), (power, {"power": True}), (other_build, {"image": t.variant, "mem": t.with_slot(t.variant, 1, t.flash, t.LAST)}),
           (in_use, {"mem": t.with_slot(t.older)}), (cancelled, {"cancelled": True}), (not_now, {}), (off, {"off": True}), (unsupported, {}), (reloaded, {"image": t.running(2, True), "mem": ON_TRIAL}), (deaf, {"image": t.running(2, True), "mem": ON_TRIAL, "deaf": True}),
-          (drifted, {"image": t.full, "mem": INSTALLED}), (older, {"image": earlier(), "mem": INSTALLED}), (twelve, {"image": earlier(b"LL0012"), "mem": INSTALLED, "hardware": b"F2_LN"}), (twelve, {"image": earlier(b"LL0012"), "mem": INSTALLED, "hardware": b"F2_A1"})]
+          (drifted, {"image": t.full, "mem": INSTALLED}), (older, {"image": earlier(), "mem": INSTALLED}), *((offered, {"image": earlier(v), "mem": INSTALLED, "hardware": b"F2_" + kind, "offer": offer}) for v, kind, offer in ((b"LL0012", b"LN", False), (b"LL0012", b"A1", True), (b"LL0016", b"LN", False), (b"LL0016", b"A1", False), (b"LL0016", b"WF", True), (b"LL0016", b"W2", False)))]
 
 if ZONE != HOME: SCENES = [(elsewhere, {})]
 

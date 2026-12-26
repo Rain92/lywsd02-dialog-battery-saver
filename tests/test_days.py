@@ -22,7 +22,7 @@ class Display:
         self.on, self.pumped, self.until = None, 0.0, 0.0                 # charge pump: on since, seconds altogether; busy until
     def pins(self, ports, now):
         old, (sel, sda, clk, rst) = self.level, [ports[p] >> n & 1 for p, n in self.lines]; self.level = [sel, sda, clk, rst]
-        if rst != old[3]: self.log.append((now, "reset")) if rst else self.pump(False, now)
+        if rst != old[3]: self.log.append((now, "reset")) if rst else self.pump(False, now); self.until = min(self.until, now)      # a reset also ends the picture
         if clk and not old[2] and not sel and rst: self.bits.append(sda)
         if sel and not old[0] and self.bits:
             assert len(self.bits) == 9, f"{len(self.bits)} bits at {now}"; v = int("".join(map(str, self.bits[1:])), 2)
@@ -34,6 +34,7 @@ class Display:
         if not on and self.on is not None: self.pumped += now - self.on; self.on = None
     def refresh(self, now): self.picture = self.new; self.until = now + self.takes * (1 if self.kind in ("normal", "fast") else self.longer); self.log.append((now, "refresh", self.kind)); assert self.on is not None, "refresh without charge pump"
     def end(self, now): pass
+    def ready(self, now): return now >= self.until
     kind, takes, longer, new = 0, 1.2, 1, None                           # seconds for a picture, how much longer for a full refresh
 
 class LN(Display):
@@ -45,9 +46,25 @@ class LN(Display):
         if v in (0x04, 0x02): self.pump(v == 4, now)
         if v == 0x12: self.refresh(now)
 
-class WF(LN): number, send, pictures = 0, A(0x07FCBB36), 3                  # the lines and commands of LN; an update, then the picture inverted and right
-class W2(WF): number = 2
-class W3(WF): number = 3
+class WF(LN):
+    """The lines and commands of LN; an update, then for a full refresh the picture inverted and right. The waveform and setting 30 say how long it takes: hsw has
+    measured 1.2 s for an update and 2.45 and 1.5 s for a refresh on a real one, that is 24 and 30 ms for each of its 50, 82 and 50 frames"""
+    number, send, pictures, frames, rate = 0, A(0x07FCBB36), 3, 50, 3       # the waveform is sent only when it changes: it starts with that of an update
+    slow, lag, stuck, began = 1.0, 0.0, None, 0.0                        # longer in the cold; seconds until it says "busy"; its line always says this
+    def __init__(self): super().__init__(); self.early, self.waits = 0, []
+    def ready(self, now): return self.stuck if self.stuck is not None else now >= self.until or now < self.began + self.lag
+    def end(self, now):
+        super().end(now); d = self.data
+        if self.command == 0x30: self.rate = d[0]
+        if self.command == 0x20: self.frames = sum(((d[i] & 63) + (d[i + 1] & 63)) * d[i + 2] for i in range(0, 15, 3))
+    def start(self, v, now):
+        if v == 0x02:
+            if self.on is not None: self.waits.append(round(now - self.began, 2))
+            if now < self.until: self.early += 1; return                  # busy: it does not listen, and the pump stays on
+        if v == 0x12: self.began, self.takes = now, round(self.frames * {2: .030, 3: .024}.get(self.rate, .012) * self.slow, 3)      # .012: with a phone, a guess
+        super().start(v, now)
+class W2(WF): number, frames = 2, 102                                    # nobody has measured these two
+class W3(WF): number, frames = 3, 58
 
 class A1(Display):
     lines, clock, number, send, pictures = ((2, 2), (1, 0), (1, 1), (2, 4)), 1, 6, A(0x07FCC59E), 2
@@ -75,6 +92,7 @@ class Clock:
         for a in (0x40000000, 0x50000000, 0xE0000000): u.mem_map(a, 0x10000)
         self.poke(A(0x07FD1A4C), display.number); self.poke(A(0x07FD4750), *bytes(21)); self.port, self.latched, self.epoch = [0] * 4, False, 0
         for i, v in ((20, 0), (25, 1), (8, 0), (22, 0), (24, 0), (18, 0), (10, 1), *[(26, 0)] * (not SECOND)): self.poke(DISP + i, v)      # display idle
+        if isinstance(display, WF): n = 45 + 90 * max(0, display.number - 1); u.mem_write(A(0x07FD1A7B), stock[A(0x07FD0276) - BASE + n:][:45])      # its waveform, the start-up routine puts it there
         u.hook_add(UC_HOOK_MEM_WRITE, self.write, begin=0x50003000, end=0x500030FF); u.hook_add(UC_HOOK_MEM_READ, self.read, begin=0x50003000, end=0x50003001); u.hook_add(UC_HOOK_MEM_READ, self.adc, begin=0x50001500, end=0x5000150B)
         nothing = lambda: 0
         self.at = {A(0x07FC3DC0): self.timer, A(0x07FC3E00): self.cancel, 0x07F1BF1A: lambda: self.state, A(0x07FC9482): lambda: self.busy, A(0x07FC9542): self.measure, A(0x07FC8F8C): self.sync,
@@ -90,7 +108,7 @@ class Clock:
     def cancel(self): h = self.arg(0); self.queue = [q for q in self.queue if q[1] != h]; heapq.heapify(self.queue)
     def measure(self): self.busy = 1; heapq.heappush(self.queue, (round(self.now + .02, 3), 251, 0))
     def sync(self): t = int(self.epoch + self.now); self.poke(A(0x07FD465C), t // 3600 % 24, t // 60 % 60, t % 60); self.poke(A(0x07FD4660), *struct.pack("<I", t))
-    def read(self, u, *_): self.now += 1e-6; u.mem_write(0x50003000, struct.pack("<H", 0x80 * (self.now >= self.display.until)))
+    def read(self, u, *_): self.now += 1e-6; u.mem_write(0x50003000, struct.pack("<H", 0x80 * self.display.ready(self.now)))
     def adc(self, u, _, addr, *__):                                      # battery: 3.0 V
         c = struct.unpack("<H", u.mem_read(0x50001500, 2))[0]
         if addr == 0x50001500: u.mem_write(addr, struct.pack("<H", c & ~2))
@@ -137,8 +155,8 @@ def scene(patched, kind, hours, seed):
     walk = [(2150, 45)]
     for _ in range(int(hours * 60) + 90): t, h = walk[-1]; walk.append((max(-990, min(5000, t + rnd.choice((-130, -20, 0, 10, 40, 100)))), max(1, min(99, h + rnd.choice((-3, 0, 0, 1, 2))))))
     day = 1798243200; start = day + 21 * 3600 + 27 * 60 + 40; value = lambda t: walk[int(t - start + 40) // 60]
-    def day_of(image, seconds, phones, takes=kind.takes, pause=0.0):
-        c = Clock(image, kind()); d = c.display; wrong = []; d.takes = takes; d.pause = pause; pumped = [0.0]
+    def day_of(image, seconds, phones, takes=kind.takes, pause=0.0, **more):
+        c = Clock(image, kind()); d = c.display; wrong = []; d.takes = takes; d.pause = pause; vars(d).update(more); pumped = [0.0]
         def look(t):
             x = int(start + t); now, near = value(x), {value(x)}; pumped.append(d.pumped)
             if any(a < t and t - 60 < b for (a, _), (b, _) in zip(phones[::2], phones[1::2])):      # the original's pace: it draws again within a minute only when the temperature differs by 0.3 degrees or more
@@ -157,8 +175,10 @@ def scene(patched, kind, hours, seed):
     check(per(db, False) == 1 and per(db, True) == kind.pictures < per(da, True), f"one update per minute; minutes 0 and 30 with full refresh: {per(da, True):.0f} -> {per(db, True):.0f} updates")
     check(b.glitches == 0 and {int(start + t) // 60 % 60 for t, w, *_ in db.log if w == "reset"} <= (set(range(60)) if kind is LN else {0, 30}), f"select, clock and reset line do not move at {b.wakes} wake-ups (original: {a.wakes})")
     check(pb[-1] <= pa[-1], f"charge pump on for {pa[-1] / minutes * 60 / 60:.2f} -> {pb[-1] / minutes:.2f} s per minute, with values that change every minute and a display that needs {db.takes} s")
+    if issubclass(kind, WF): waits = lambda d: " ".join(f"{w} s" for w in sorted(set(d.waits))); check(set(db.waits) == set(da.waits) if kind is not WF else pb[-1] < pa[-1] * .55 and not db.early and all(any(0 <= w - x < .06 for x in (1.2, 1.6, 2.56)) for w in db.waits), f"switched off after {waits(da)} -> {waits(db)}")
+    begun = []
     def from_start(image, at):                                           # batteries in: the display's start-up routine, with empty display memory
-        d = kind(); c = Clock(image, d); c.poke(DISP, *bytes(0x50)); c.poke(A(0x07FD4750), *bytes(21)); c.poke(A(0x07FD4654), *bytes(4)); c.now, ends = 0.0, []; c.wake(); c.call(A(0x07FCA7DA))
+        d = kind(); begun.append(d); c = Clock(image, d); c.poke(DISP, *bytes(0x50)); c.poke(A(0x07FD4750), *bytes(21)); c.poke(A(0x07FD4654), *bytes(4)); c.poke(A(0x07FD1A7B), *bytes(45)); c.now, ends = 0.0, []; c.wake(); c.call(A(0x07FCA7DA))
         c.run(day + 12 * 3600 + at, 200, lambda t: (2150, 45), [], lambda t: ends.append((int(at + t) // 60, d.picture, d.on)) if t > 20 else None); return ends
     starts = [(from_start(stock, t), from_start(patched, t)) for t in (1730, 1797, 1805)]      # 12:28:50, 12:29:57, 12:30:05
     wrong = lambda ends: [m for m, p, on in ends if on is not None or p != picture(12, m, 2150, 45)]
@@ -169,6 +189,15 @@ def scene(patched, kind, hours, seed):
         c, d, w, p = day_of(patched, hours * 3600, phones); check(not w, f"{len(p) - 1} minutes, {len(phones) // 2} times with a phone connected: every picture right{' ' + str(w[:3]) if w else ''}"); check(c.glitches == 0, "   lines do not move at wake-ups")
     if kind is A1:
         c, d, w, p = day_of(patched, 2400, [], pause=.004); check(not w and not d.early, f"a display that is busy for 4 ms after switching on: {d.early} commands too early, every picture right")
+    if kind is WF:
+        after = sorted({w for d in begun[1::2] for w in d.waits}); check(not any(d.early for d in begun[1::2]) and max(after) < 2.6, f"after the start: off after {after} s, never while it is busy")
+        for text, longest, more in (("needs 30 % longer in the cold", (1.56, 3.4), dict(slow=1.3)), ("needs 20 % less", (1.2, 2.5), dict(slow=.8)), ("says \"busy\" only after 0.5 ms", (1.2, 2.6), dict(lag=.0005)), ("always says \"ready\"", (2.0, 4.1), dict(stuck=True)),
+                                    ("always says \"ready\", in the cold", (2.0, 4.1), dict(stuck=True, slow=1.3)), ("always says \"busy\"", (2.5, 4.1), dict(stuck=False))):
+            c, d, w, p = day_of(patched, 2400, [], **more); usual = sorted(d.waits)[len(d.waits) // 2]      # that of an update
+            check(not w and not d.early and abs(usual - longest[0]) < .06 and max(d.waits) <= longest[1], f"a display that {text}: off after {waits(d)}, never while it is busy, every picture right{' ' + str(w[:2]) if w else ''}")
+        # far too slow for a full refresh, but not for an update: like the original
+        (_, da, wa, _), (_, db, wb, _) = (day_of(i, 2400, [], slow=1.9) for i in (stock, patched)); minutes = lambda w: {x[0] for x in w}
+        check(db.early <= da.early and minutes(wb) <= minutes(wa) and sorted(db.waits)[len(db.waits) // 2] == 2.28, f"a display that needs 90 % longer: off after {waits(db)}, {len(wb)} minutes not right (original: {len(wa)}), {db.early} times too early ({da.early})")
     if hours > 2 and kind is A1:                                         # its two pictures of a full refresh, and those of a phone, come 1 to 2 s apart
         for takes in (0.4, 0.8, 1.1) + (1.5,) * SECOND:                  # the first build stops everything while it waits. Longer than that, and it is late for the next measurement now and then
             c, d, w, p = day_of(patched, hours * 1800, phones, takes); check(not w, f"{len(p) - 1} minutes with a display that needs {takes} s: every picture right{' ' + str(w[:3]) if w else ''}")

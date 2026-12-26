@@ -50,11 +50,11 @@ def build_of(app):
 # Where the hooks go: texts that only the debug output used, and the display routine they replace
 AREAS = {"a": (0x07FCE720, 0x07FCE92C), "b": (0x07FCD930, 0x07FCDAD4), "c": (0x07FCD4D4, 0x07FCD5C4),
          "d": (0x07FCE998, 0x07FCEA70), "e": (0x07FCE2C0, 0x07FCE390), "f": (0x07FD0800, 0x07FD0BB8),
-         "a1": (0x07FCDBAC, 0x07FCDC64), "a2": (0x07FCE930, 0x07FCE994),
+         "a1": (0x07FCDBAC, 0x07FCDC64), "a2": (0x07FCE930, 0x07FCE994), "w": (0x07FCDAD8, 0x07FCDBA8),
          "epd": (0x07FCB16C, 0x07FCB1D2)}
 DEBUG_TEXT = b"\x1b["                      # each text area starts like this
 SLOT_AT = 0x07FC4614                       # the slot that a wireless update replaces
-VERSION_AT, VERSION = 0x07FC3F68, b"LL0016" # start of the manufacturer name (characteristic 2A29): which firmware is running
+VERSION_AT, VERSION = 0x07FC3F68, b"LL0017" # start of the manufacturer name (characteristic 2A29): which firmware is running
 A1_OFF = 0x07FCC3B4                        # only in the first build: the end of an update of the display A1
 A1_SHOW, A1_PICTURE = 0x07FCC4C2, 0x07FD1A50    # only in the second build, and addresses of that one: its driver for A1 starts there, and keeps the picture there
 NOTE_AT, NOTE, NOTE_BEFORE = 0x07FCD3FC, 0x50415453, 0x4E555253      # this address is in a debug text in both builds: there on_crash() leaves its note for starter.c
@@ -190,6 +190,9 @@ def build(app, adv=10.0, night=0, short=False, rare=False, ppm=0.0, summer=False
 
     for a in (0x07FCC996, 0x07FCC9A2): call(a, 0x07FCC33E, "a1_wait")             # both builds: switching on before an update
     call(0x07FCA528, 0x07FC3DC0, "display_done")                                  # and nothing to wait for after it
+
+    # Displays WF, W2 and W3: after a normal update, after a full refresh and after clearing at power-up, each with two pictures
+    for a in (0x07FCA6F6, 0x07FCA784, 0x07FCA794, 0x07FCA622, 0x07FCA632): call(a, 0x07FC3DC0, "wf_wait")
 
     # Display LN. All these places are only for this kind, the others go on with the code of the stock firmware
     call(0x07FCA8D6, 0x07FCB8C4, "display_on")                                    # before a normal update
