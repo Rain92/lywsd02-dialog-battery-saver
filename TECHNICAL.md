@@ -201,7 +201,7 @@ Needed: `arm-none-eabi-gcc`, Python 3 (for the installation page also `pip insta
   | `W` | the flash memory cannot be written | |
 - **Disturbed readings**, for example with weak batteries: the program repeats them, and writes only when it is certain which slot it is in. The tests falsify each of its short readings, one after the other, and start twice each time: Xiaomi's firmware is never touched, and a confirmed installation stays.
 - **Which firmware is running:** the manufacturer name (characteristic 0x2A29) is `LL0016 changed` or `LL0016 careful`, with `Lt` on trial. It is `miaomiaoce.com` with Xiaomi's firmware, or `Lx0016` with a reason when that has just taken over.
-- **Done with two real clocks** (displays LN and A1, first and second build), in Chromium on Linux: installed (16 to 41 s from the click to the question whether the display is right, one minute until everything is done), confirmed, power off during the trial, whole flash memory compared. With LN also back to Xiaomi's firmware and both versions (with and without summer time).
+- **Done with two real clocks** (displays LN and A1, first and second build), in Chromium on Linux: installed (16 to 57 s from the click to the question whether the display is right, one to two minutes until everything is done), confirmed, power off during the trial, whole flash memory compared. With LN also back to Xiaomi's firmware and both versions (with and without summer time).
   With A1 a program that hangs on purpose: the watchdog restarted the clock, it hung again in the careful variant, and 45 s after the installation the clock was back with Xiaomi's firmware, with the right place in the log.
 
 ## Wireless update
