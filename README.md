@@ -93,7 +93,7 @@ Everything happens between your browser and the clock, the page sends nothing to
 
 So far it runs on **two clocks** (displays LN and A1), installed from **one computer** (Linux). There it was installed, confirmed, removed, interrupted and made to hang on purpose, and the clock's whole memory was compared afterwards. Simulated clocks have run for many days, and the changes were tested against Xiaomi's original code in an emulator.
 
-The two real clocks had versions up to 16. Version 17 changes only the waiting time of the display WF. With the other displays it behaves like version 16 in the emulator, wake-up for wake-up. It has not run on a real clock yet.
+Both real clocks now run version 17. What is new in it, the shorter waiting time for the display WF, has only been tried in the simulation, because neither of them has it.
 
 Xiaomi has built version 1.1.2_0097 more than once. The two builds that are known, from April and September 2021, both work, with A1 on a real clock. On an unknown one the new software does not start: the clock goes back to Xiaomi's software by itself, and the page says why.
 
