@@ -73,7 +73,7 @@ pre { overflow-x: auto; font-size: 13px; user-select: text }
   <section>
     <h2>What changes</h2>
     <div class="bars"><div style="--months: 10">10 months</div><div style="--months: 34">about 34 months</div></div>
-    <p class="small">Calculated from the power consumption measured with the display type LN, not yet tried out for that long. With the other types it can be a little less.</p>
+    <p class="small">Calculated from the power consumption measured with the display type LN, not yet tried out for that long. With A1 it is a little more, with the other types it can be a little less.</p>
     <ul>
       <li>The clock sends its values every 10 seconds instead of every second. Home Assistant reads them as before, apps can take a few seconds longer to find the clock.</li>
       <li>The display looks the same as before and still changes every minute. With the display type LN it also goes on working with weaker batteries.</li>
@@ -93,7 +93,7 @@ pre { overflow-x: auto; font-size: 13px; user-select: text }
     <p>Xiaomi's software stays in the clock. The new one is only on trial until you have confirmed here that the clock works. Without that, the clock returns to Xiaomi's software when you take its batteries out for 10 seconds. It also does so by itself when the new software stops and does not run in a more careful variant either.</p>
     <p>You can also go back later: open this page again, connect the clock and choose "Back to Xiaomi's software".</p>
     <p>The display stands still after a change of batteries? Take them out once more, for 10 seconds. That can happen with Xiaomi's software as well.</p>
-    <p class="small">So far it runs on one clock, with the display type LN, installed from one computer (with Linux). On a second clock, with the type A1, version 13 did not run and the clock went back to Xiaomi's software by itself. You use it at your own risk.</p>
+    <p class="small">So far it runs on two clocks, with the display types LN and A1, installed from one computer (with Linux). You use it at your own risk.</p>
   </section>
   <details><summary>Technical log</summary><pre id="log"></pre></details>
   <p id="source" class="small">What was changed, what each change saves, and the source code: <a href="https://github.com/Rain92/lywsd02-dialog-battery-saver">project page on GitHub</a>. Something does not work? <a href="https://github.com/Rain92/lywsd02-dialog-battery-saver/issues">Report it there</a>, with the technical log.</p>
@@ -103,16 +103,15 @@ pre { overflow-x: auto; font-size: 13px; user-select: text }
 'use strict';
 const PACKAGES = /*PACKAGES*/{ version: 0, plain: '', summer: '' }/**/;       // complete, with the header for the clock: from installer.py
 const UPDATE = 0xfef5, INFO = 0x180a, CLOCK = 'ebe0ccb0-7a0a-4b0c-8a1a-6ff2997da3a6';
-const TIME = 'ebe0ccb7-7a0a-4b0c-8a1a-6ff2997da3a6', BATTERY = 'ebe0ccc4-7a0a-4b0c-8a1a-6ff2997da3a6';
+const TIME = 'ebe0ccb7-7a0a-4b0c-8a1a-6ff2997da3a6', BATTERY = 'ebe0ccc4-7a0a-4b0c-8a1a-6ff2997da3a6', ERASE = 'ebe0ccd4-7a0a-4b0c-8a1a-6ff2997da3a6';
 const FIRMWARE = 0x2a26, HARDWARE = 0x2a27, MAKER = 0x2a29;                   // MAKER: which software is running, see said()
 const COMMAND = '8082caa8-41a6-4021-91c6-56f9b954cc34', PINS = '724249f0-5ec3-4b5f-8804-42345af08651', LENGTH = '9d84b9a3-000c-49d8-9183-855b673fda31';
 const DATA = '457871e8-d516-4ca1-9116-57d0b17b9cb2', STATUS = '5f78df94-798c-46f5-990a-b3eb6a065c88';
 const BEGIN = 0x13000002, END = 0xfe000000, RESTART = 0xfd000000, STARTED = 0x10, OK = 0x02, IN_USE = 0x15;
 const NEEDS = '1.1.2_0097', PATIENCE = 300;                                  // seconds until it gives up connecting
 const SIMULATED = ' So far this type has only been tried in a simulation, so look at the display closely before you keep the new software.';
-const FAILED = " On the first clock of this type version 13 did not run, and the clock went back to Xiaomi's software by itself. This version is more careful and says what is wrong.";
 const DISPLAYS = {                                                            // it fits these. since: the last version that changed something for this type
-  LN: { since: 12, note: '' }, A1: { since: 15, note: FAILED }, WF: { since: 14, note: SIMULATED }, W2: { since: 14, note: SIMULATED }, W3: { since: 14, note: SIMULATED } };
+  LN: { since: 12, note: '' }, A1: { since: 16, note: '' }, WF: { since: 14, note: SIMULATED }, W2: { since: 14, note: SIMULATED }, W3: { since: 14, note: SIMULATED } };
 
 const $ = id => document.getElementById(id), wait = ms => new Promise(r => setTimeout(r, Math.max(0, ms)));
 const number = (value, bytes) => Uint8Array.from({ length: bytes }, (_, i) => Math.floor(value / 256 ** i) % 256);
@@ -121,7 +120,7 @@ const log = (...x) => $('log').append(new Date().toTimeString().slice(0, 8) + ' 
 const WHY = {                                                                  // the clock gave up the trial
   C: 'The new software stopped twice, the second time in its more careful variant.', S: 'The clock restarted twice with the new software, the second time in its more careful variant.',
   P: 'Its power was gone for a moment. If nobody took the batteries out, they are too weak: put in new ones and try again.', W: 'Its memory cannot be changed.',
-  F: 'The software in this clock is not quite the one that this page knows, although it has the same number.', D: 'Its display is of an unknown type.' };
+  F: 'Xiaomi has built this version more than once, and the one in this clock is not known here yet.', D: 'Its display is of an unknown type.' };
 class Refused extends Error { constructor(code, what) { super(`${what}: the clock answers ${code}`); this.code = code; } }
 class Another extends Error { }                                               // another clock was chosen: from the beginning
 
@@ -210,8 +209,21 @@ async function look() {
   return found;
 }
 
+/* Xiaomi has built version 1.1.2_0097 twice. Its receiver never replaces a program by one with the same version and build time: with those of
+ * the build that is in this clock, Xiaomi's software is safe. Which one is it? The characteristic for erasing the history takes 1 byte in the
+ * first build and up to 5 in the second one. With 2 bytes neither of them does anything. */
+const BUILT = { 'April 2021': 0x606d5870, 'September 2021': 0x61458e70 };
+async function stamped(data) {
+  let build = 'April 2021';
+  try { await (await get(CLOCK, ERASE)).writeValueWithResponse(number(0, 2)); build = 'September 2021'; } catch (e) { if (!clock.gatt.connected) throw e; }
+  log('build of', build); data = data.slice();
+  number(BUILT[build], 4).forEach((x, i) => { data[data.length - 1] ^= data[28 + i] ^ x; data[28 + i] = x; });
+  return data;
+}
+
 /* Xiaomi's update service. onlyBegin: the first packets are enough to make the new software invalid. */
 async function transfer(data, step, onlyBegin) {
+  data = await stamped(data);
   const [command, pins, length, packet, status] = [await get(UPDATE, COMMAND), await get(UPDATE, PINS), await get(UPDATE, LENGTH), await get(UPDATE, DATA), await get(UPDATE, STATUS)];
   const answers = [];
   status.oncharacteristicvaluechanged = e => answers.push(e.target.value.getUint8(0));

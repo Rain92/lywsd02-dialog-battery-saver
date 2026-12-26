@@ -2,23 +2,24 @@
 """Installing and starting, with the clock's own machine code in an emulator (pip install unicorn bleak): Xiaomi's update
 receiver from the Bluetooth write down to the single transfers to the flash memory chip, the boot loader, and starter.c.
 
-  test_update.py [options of patch.py]        needs backup/ of the clock (flash, RAM and boot ROM)
+  test_update.py [options of patch.py]        needs the backup of the clock with RAM and boot ROM, see clocks.py
 """
-import asyncio, contextlib, io, multiprocessing, struct, sys, time, traceback, types
-from pathlib import Path
+import asyncio, contextlib, io, multiprocessing, struct, sys, time, traceback, types, zlib
 from unicorn import Uc, UC_ARCH_ARM, UC_MODE_THUMB, UC_MODE_MCLASS, UC_HOOK_CODE, UC_HOOK_MEM_READ, UC_HOOK_MEM_WRITE
 from unicorn.arm_const import *
 
-HERE = Path(__file__).resolve().parent; BK = HERE.parent / "backup"
-sys.path.insert(0, str(HERE.parent / "da14585")); import patch, update
+from clocks import A, BK, HERE, OWN, SECOND, flash, patch, ram, rom, stock
+import update
 
 BASE, STOP, MESSAGES = 0x07FC0000, 0x07FD7FF0, 0x07FA0000
-SLOT, END, SIZE = {1: 0x4000, 2: 0x1F000}, {1: 0x1F000, 2: 0x36000}, patch.SIZE
-rom, ram, flash = ((BK / f).read_bytes() for f in ("boot_rom.bin", "stock_ram_running.bin", "stock_flash_1.bin"))
-stock = flash[SLOT[1] + 64:SLOT[1] + 64 + SIZE]
-o = patch.arguments().parse_args([str(BK / "stock_flash_1.bin"), "-", *(a for a in sys.argv[1:] if a != "-v")])
-with contextlib.redirect_stdout(io.StringIO()): full, changes, symbols = patch.build(stock, **patch.settings(o))
-small, starter_symbols = patch.starter(stock, changes, symbols)
+SLOT, END, SIZE = {1: 0x4000, 2: 0x1F000}, {1: 0x1F000, 2: 0x36000}, len(stock)
+own_flash = flash; flash = flash[:SLOT[2]] + b"\xff" * (END[2] - SLOT[2]) + flash[END[2]:]      # slot 2 empty, as in a clock that nobody has changed
+LAST = flash[SLOT[1] + 3]; NEXT = LAST + 1 & 255                 # number of the stock firmware and of what comes after it
+o = patch.arguments().parse_args([str(OWN / "stock_flash_1.bin"), "-", *(a for a in sys.argv[1:] if a != "-v")])
+with contextlib.redirect_stdout(io.StringIO()):                  # both builds in one starter, as in the installation page
+    BUILT = [(app, *patch.build(app, **patch.settings(o))) for app in (patch.stock(p) for p in (BK / "stock_flash_1.bin", BK / "second_clock/stock_flash_1.bin") if p.exists())]
+full, changes, symbols = next(x[1:] for x in BUILT if x[0] == stock)
+small, starter_symbols = patch.starter([(app, *x) for app, _, *x in BUILT])
 older = full[:-1] + bytes([full[-1] ^ 1])                        # some other program
 MARKS = (64 + len(small) + 4095) // 4096 * 4096 - 16
 
@@ -183,17 +184,18 @@ class Starter(Program):
         return self.remap
 
 
+NAME = A(patch.VERSION_AT) - BASE
 def running(own=2, trial=False, careful=False):
     """What starter.c makes of the stock firmware in RAM"""
-    m = bytearray(full); m[patch.SLOT_AT - BASE] = own
+    m = bytearray(full); m[A(patch.SLOT_AT) - BASE] = own; m[patch.NOTE_AT - BASE:patch.NOTE_AT - BASE + 4] = struct.pack("<I", patch.NOTE_BEFORE)
     for at, new in patch.careful(stock, symbols) if careful else (): m[at - BASE:at - BASE + len(new)] = new
-    if trial: m[patch.TRIAL_AT - BASE:patch.TRIAL_AT - BASE + 4] = struct.pack("<I", SLOT[own] + MARKS); m[patch.VERSION_AT - BASE + 1] = ord("t")
+    if trial: m[symbols["trial"] - BASE:symbols["trial"] - BASE + 4] = struct.pack("<I", SLOT[own] + MARKS); m[NAME + 1] = ord("t")
     return bytes(m)
 
 def flipped(m, a, mask): m = bytearray(m); m[a] ^= mask; return m
 variant = bytes(flipped(stock, 5 * 4096 + 100, 1))               # like another build of the stock firmware with the same number
-NAME = patch.VERSION_AT - BASE; rest = lambda m: m[:NAME] + m[NAME + 14:]
-KNOWN = {rest(m): (what, state) for m, what, state in [(stock, "stock", "mi"), (older, "other", "LL"), (variant, "another build", "mi")] + [(running(own, on, slow), ("careful" if slow else "changed") + ", on trial" * on + ", starter in slot 1" * (own == 1), "Lt" if on else "LL") for own in (1, 2) for on in (True, False) for slow in (True, False)]}
+rest = lambda m: m[:NAME] + m[NAME + 14:]
+KNOWN = {rest(m): (what, state) for m, what, state in [(stock, "stock", "mi"), (full, "changed", "LL"), (older, "other", "LL"), (variant, "another build", "mi")] + [(running(own, on, slow), ("careful" if slow else "changed") + ", on trial" * on + ", starter in slot 1" * (own == 1), "Lt" if on else "LL") for own in (1, 2) for on in (True, False) for slow in (True, False)]}
 def told(report):
     """What starter.c says when something did not work: a letter and two numbers of 21 bits"""
     x = 0
@@ -224,7 +226,7 @@ def start(mem, asleep=True, faults=0, protected=False, upset=None, quick=False, 
     assert not chip.wrong, chip.wrong; start.ops = chip.ops; mem[:] = chip.mem; start.image = got
     return describe(got) if got else "nothing useful"
 
-WATCHDOG, FAULT = 0x07FC05C4, 0x07FC05DC                         # where the processor goes when the program hangs or fails
+WATCHDOG, FAULT = A(0x07FC05C4), A(0x07FC05DC)                         # where the processor goes when the program hangs or fails
 def crashed(image, why=WATCHDOG, at=0x07FCC44E, by=0x07FCC46C, time=1798300000):
     """The memory after this program has crashed there: its own code runs until it restarts the chip"""
     p = Program(image.ljust(0x18000, b"\xa5"), Chip(flash)); p.u.mem_write(0x07FD4660, struct.pack("<I", time)); frame = struct.pack("<8I", 0, 0, 0, 0, 0, by | 1, at, 1 << 24); p.u.mem_write(0x07FD3000, frame); restarts = []
@@ -239,9 +241,9 @@ class Clock(Program):
         memory = bytearray(ram)                                  # the running system, with the new program in it
         for i, (a, b) in enumerate(zip(stock, image)):
             if a != b: memory[i] = b
-        super().__init__(bytes(memory), Chip(data, asleep)); self.bus(0x07FC18A6, 0x07FC1800, 0x07FC180E, 0x07FC18EE)
+        super().__init__(bytes(memory), Chip(data, asleep)); self.bus(*map(A, (0x07FC18A6, 0x07FC1800, 0x07FC180E, 0x07FC18EE)))
         self.queue, self.sent, self.next, self.answers, self.notify, self.restarted, self.mtu, self.packets, self.trouble = [], {}, 0, [], None, False, mtu, 0, []
-        self.lose = self.damage = None; self.version, self.hardware = b"0097", b"F2_LN"
+        self.lose = self.damage = None; self.version, self.hardware = b"0097", b"F2_A1" if SECOND else b"F2_LN"
         self.at(0x07F1BBB0, self.new_message); self.at(0x07F1BBE2, lambda p, *_: (self.queue.append((*self.sent[p], p)), self.ret(0))); self.at(0x07F027E4, lambda *_: (setattr(self, "restarted", True), self.ret(0)))
 
     def new_message(self, n, to, by, size, *_):
@@ -250,16 +252,16 @@ class Clock(Program):
     def work(self):
         while self.queue:
             n, to, by, size, p = self.queue.pop(0); v = self.peek(p, size)
-            if to & 255 == 4: self.call(0x07FC4804, n, p, to, by)
-            elif to == 0x11: self.call({0xFC04: 0x07FC2EF8, 0xFC05: 0x07FC2E7C}[n], n, p, to, by)
+            if to & 255 == 4: self.call(A(0x07FC4804), n, p, to, by)
+            elif to == 0x11: self.call(A({0xFC04: 0x07FC2EF8, 0xFC05: 0x07FC2E7C}[n]), n, p, to, by)
             elif n == 0xC10 and v[0] == 0x12: self.notify(None, v[8:8 + v[6]])
             elif n == 0xC16: self.answers.append(v[2])
-            elif n == 0xE04: self.call(0x07FC83DC)               # it ends the connection: what it does then
+            elif n == 0xE04: self.call(A(0x07FC83DC))               # it ends the connection: what it does then
             else: self.trouble.append(f"unexpected message {n:x} to {to:x}")
 
     def write(self, index, data):                                # attribute of the update service, first one: 25
         self.u.mem_write(MESSAGES, struct.pack("<3H", 25 + index, 0, len(data)) + data); self.answers.clear()
-        self.call(0x07FC2F28, 0xC15, MESSAGES, 0x11, 8); self.work()
+        self.call(A(0x07FC2F28), 0xC15, MESSAGES, 0x11, 8); self.work()
         if self.answers != [0]: self.trouble.append(f"write to {index} answered {self.answers}")
 
 
@@ -274,7 +276,7 @@ class Client:
         since, mtu = time.monotonic(), self.clock.mtu
         class Characteristic: max_write_without_response_size = property(lambda _: mtu - 3 if time.monotonic() - since > 0.5 else 20)
         x = Characteristic(); x.uuid = uuid; return x
-    async def read_gatt_char(self, uuid): return {update.SOFTWARE: self.clock.version, update.HARDWARE: self.clock.hardware}[uuid]
+    async def read_gatt_char(self, uuid): return {update.SOFTWARE: self.clock.version, update.HARDWARE: self.clock.hardware, update.SERIAL: b"B123" + (b"0098" if SECOND else b"FFFF") + b"4567C8DE90"}[uuid]
     async def start_notify(self, uuid, f): self.clock.notify = f; self.clock.write(13, b"\1\0")
     async def write_gatt_char(self, c, data, response):
         c, k = getattr(c, "uuid", c), self.clock
@@ -291,13 +293,14 @@ def attempt(clock, data, lose=None, damage=None, **more):
     try: asyncio.run(update.talk(clock, data, lambda x: None, **more)); return "ok"
     except (update.Refused, ConnectionError, TimeoutError) as e: return str(e).split(" Take")[0] or "lost"
 
-def with_slot(code, n=2, data=flash, number=0, valid=0xAA):
+def with_slot(code, n=2, data=flash, number=NEXT, valid=0xAA):
     """The flash memory with this program in slot n"""
-    p = bytearray(update.package(code)[:-1]); p[2:4] = valid, number; return data[:SLOT[n]] + bytes(p).ljust(END[n] - SLOT[n], b"\xff") + data[END[n]:]
+    p = bytearray(update.stamped(update.package(code), SECOND)[:-1]); p[2:4] = valid, number; return data[:SLOT[n]] + bytes(p).ljust(END[n] - SLOT[n], b"\xff") + data[END[n]:]
 
 package, small_package = update.package(full), update.package(small)
-MOVED = with_slot(older, 1, with_slot(stock, 2), 255)            # a clock that Xiaomi's app has updated: the known firmware is in slot 2
+MOVED = with_slot(older, 1, with_slot(stock, 2), LAST)            # a clock that Xiaomi's app has updated: the known firmware is in slot 2
 SITUATIONS = {"stock firmware, slot 2 empty": (stock, flash, False), "changed firmware, slot 2 in use": (full, with_slot(older), True), "starter in slot 2": (running(), with_slot(older + b"starter"), True)}
+if own_flash != flash: SITUATIONS["stock firmware, slot 2 as in the backup"] = (stock, own_flash, False)      # from an installation that this clock has refused
 
 
 def loader():
@@ -344,7 +347,7 @@ def removing():
 def strange():
     for what, more in (("another version", {"version": b"0085"}), ("another display", {"hardware": b"F2_W4"})):
         c = Clock(stock, flash); vars(c).update(more); r = attempt(c, small_package); yield "this clock says" in r and c.chip.mem == flash and not c.sent, f"{what}: refused before anything is sent ({r})"
-    for name, n in FITTING: c = Clock(stock, flipped(flash, 0x38401, 0x10 ^ n << 4)); c.hardware = b"F2_" + name; r = [attempt(c, small_package), start(bytearray(c.chip.mem))]; yield r == ["ok", "changed, on trial"], f"display {name.decode()}: {r}"
+    for name, n in FITTING: c = Clock(stock, flipped(flash, 0x38401, flash[0x38401] ^ n << 4)); c.hardware = b"F2_" + name; r = [attempt(c, small_package), start(bytearray(c.chip.mem))]; yield r == ["ok", "changed, on trial"], f"display {name.decode()}: {r}"
     c = Clock(*SITUATIONS["starter in slot 2"]); c.hardware = b"F2_W4"; r = attempt(c, package, only_start=True); yield r == "ok" and start(bytearray(c.chip.mem)) == "stock", "another display with the changed firmware: remove works"
 
 def narrow(mtu, data):
@@ -354,7 +357,7 @@ def narrow(mtu, data):
 
 # ------------------------------------------------------------------------------------------------------------- the starter
 def trial(where):
-    before = with_slot(small, 2) if where == 2 else with_slot(small, 1, MOVED, 1); tail = "" if where == 2 else ", starter in slot 1"; m = bytearray(before); s = start(m)
+    before = with_slot(small, 2) if where == 2 else with_slot(small, 1, MOVED, NEXT + 1); tail = "" if where == 2 else ", starter in slot 1"; m = bytearray(before); s = start(m)
     tried = bytearray(before); tried[SLOT[where] + MARKS + 1] = 0
     yield s == "changed, on trial" + tail and m == tried, f"starter in slot {where}: first start: {s}; notes only the attempt"
     first = start.image; again = bytearray(m); r = [start(again), start(again)]; gone = bytearray(tried); gone[SLOT[where] + 2] = 0
@@ -366,34 +369,34 @@ def trial(where):
         yield same and y == z == off and r == ["careful, on trial" + tail + ": C 07fcc44e 07fcc46c 96", "stock, gave up: C 07f02984 07fc1236 96", "stock", "stock, gave up: P", "stock"], f"   it {name} on trial: a careful attempt, which says where it happened; then once more, or the batteries out: {r}"
     x = bytearray(m); left = bytearray(first.ljust(0x18000, b"\xa5")); left[0x07FD4660 - BASE:0x07FD4664 - BASE] = struct.pack("<I", 1798300000); r = start(x, ram=bytes(left)); yield x == slow and r == f"careful, on trial{tail}: S 1798300000", f"   restarted without a crash: {r}"
     c = Clock(second, slow, True); set_time(c, 1798300000); sure = bytearray(slow); sure[SLOT[where] + MARKS] = 0; kept = bytearray(c.chip.mem); r = [start(kept) for _ in range(3)]
-    yield c.peek(patch.VERSION_AT, 6) == patch.VERSION and kept == sure and r == ["careful" + tail] * 3 and not start.ops, f"   a phone sets the time in the careful attempt: confirmed, stays careful: {r}, nothing written any more"
+    yield c.peek(A(patch.VERSION_AT), 6) == patch.VERSION and kept == sure and r == ["careful" + tail] * 3 and not start.ops, f"   a phone sets the time in the careful attempt: confirmed, stays careful: {r}, nothing written any more"
     c = Clock(stock, again); r = [attempt(c, small_package), start(bytearray(c.chip.mem))]; other = 3 - where
     yield r == ["ok", "changed, on trial" + tail] and c.chip.mem[SLOT[other]:END[other]] == before[SLOT[other]:END[other]], f"   can be installed again: {r}"
-    c = Clock(running(where, True), m, True); same = c.peek(patch.VERSION_AT, 6) == b"Lt0015"; set_time(c, 1798300000); same &= c.peek(patch.VERSION_AT, 6) == patch.VERSION == b"LL0015"; kept = bytearray(c.chip.mem); sure = bytearray(tried); sure[SLOT[where] + MARKS] = 0
+    c = Clock(running(where, True), m, True); same = c.peek(A(patch.VERSION_AT), 6) == b"Lt" + patch.VERSION[2:]; set_time(c, 1798300000); same &= c.peek(A(patch.VERSION_AT), 6) == patch.VERSION; kept = bytearray(c.chip.mem); sure = bytearray(tried); sure[SLOT[where] + MARKS] = 0
     r = [start(kept) for _ in range(3)]; yield same and kept == sure and r == ["changed" + tail] * 3 and kept == sure and not start.ops, f"   a phone sets the time: confirmed in the flash memory; after that: {r}, nothing written any more"
     c = Clock(running(where), kept, True); r = [attempt(c, small_package), start(bytearray(c.chip.mem))]
     yield r == ["ok", "changed, on trial" + tail] and c.chip.mem[SLOT[other]:END[other]] == kept[SLOT[other]:END[other]], f"   next update from the changed firmware: {r}, replaces the starter in slot {where}, not the stock firmware"
 
 def set_time(c, now):
     """A phone writes the time: Xiaomi's handler, up to the point where it sets the time chip"""
-    if not hasattr(c, "set"): c.set = []; c.at(0x07FC905A, lambda t, *_: (c.set.append(t), c.ret(0)))
-    n = len(c.set); c.u.mem_write(MESSAGES, struct.pack("<3HIb", 0, 0, 5, now, 0)); c.call(0x07FC7952, 0, MESSAGES); assert c.set[n:] == [now] and not c.chip.wrong, (c.set, c.chip.wrong)
+    if not hasattr(c, "set"): c.set = []; c.at(A(0x07FC905A), lambda t, *_: (c.set.append(t), c.ret(0)))
+    n = len(c.set); c.u.mem_write(MESSAGES, struct.pack("<3HIb", 0, 0, 5, now, 0)); c.call(A(0x07FC7952), 0, MESSAGES); assert c.set[n:] == [now] and not c.chip.wrong, (c.set, c.chip.wrong)
 
 FITTING = [(b"WF", 0), (b"LN", 1), (b"W2", 2), (b"W3", 3), (b"A1", 6)]        # displays
-DOUBTS = {**{f"display type {n}": (flipped(with_slot(small), 0x38401, 0x10 ^ n << 4), "changed, on trial" if n in dict(FITTING).values() else f"stock, gave up: D {n << 4:x}", {}) for n in range(16)},
-          "another firmware in the other slot": (with_slot(small, 2, with_slot(older, 1, flash, 255)), "other", {}),
-          "another build of the stock firmware with the same number": (with_slot(small, 2, with_slot(variant, 1, flash, 255)), "another build, gave up: F 70556 20", {}),
+DOUBTS = {**{f"display type {n}": (flipped(with_slot(small), 0x38401, flash[0x38401] ^ n << 4), "changed, on trial" if n in dict(FITTING).values() else f"stock, gave up: D {n << 4 | flash[0x38401] & 15:x}", {}) for n in range(16)},
+          "another firmware in the other slot": (with_slot(small, 2, with_slot(older, 1, flash, LAST)), "other", {}),
+          "another build of the stock firmware with the same number": (with_slot(small, 2, with_slot(variant, 1, flash, LAST)), f"another build, gave up: F {SIZE} {zlib.crc32(variant) & 0x1FFFFF:x}", {}),
           "header of the stock firmware with another size and checksum": (flipped(flipped(with_slot(small), SLOT[1] + 4, 0x40), SLOT[1] + 9, 255), "changed, on trial", {}),
           "a wrong bit in the stock firmware: leaves it to the boot loader, which starts it like before the installation": (flipped(with_slot(small), SLOT[1] + 64 + 40000, 8), "damaged stock", {}),
           "no undisturbed reading": (with_slot(small), "stock", {"faults": 99}),
           "five disturbed readings in a row": (with_slot(small), "changed, on trial", {"faults": 5}),
           "flash memory awake": (with_slot(small), "changed, on trial", {"asleep": False}),
           "flash memory cannot be changed: starts the stock firmware itself": (with_slot(small), "stock, gave up: W", {"protected": True}),
-          "the same with another firmware in the other slot": (with_slot(small, 2, with_slot(older, 1, flash, 255)), "other", {"protected": True}),
+          "the same with another firmware in the other slot": (with_slot(small, 2, with_slot(older, 1, flash, LAST)), "other", {"protected": True}),
           "the same, confirmed before": (flipped(with_slot(small), SLOT[2] + MARKS, 255), "changed", {"protected": True})}
 def later(where):
     """Confirmed long ago, then it crashes: careful until the next start, nothing is written"""
-    before = bytearray(with_slot(small) if where == 2 else with_slot(small, 1, MOVED, 1)); before[SLOT[where] + MARKS] = before[SLOT[where] + MARKS + 1] = 0; m = bytearray(before); tail = "" if where == 2 else ", starter in slot 1"
+    before = bytearray(with_slot(small) if where == 2 else with_slot(small, 1, MOVED, NEXT + 1)); before[SLOT[where] + MARKS] = before[SLOT[where] + MARKS + 1] = 0; m = bytearray(before); tail = "" if where == 2 else ", starter in slot 1"
     r = [start(m, ram=crashed(running(where), FAULT)), start(m, ram=bytes(start.image.ljust(0x18000, b"\xa5"))), start(m)]; yield m == before and r == [f"careful{tail}: C 07fcc44e 07fcc46c 96", "changed" + tail, "changed" + tail], f"starter in slot {where}, confirmed, crashes later: {r}"
 
 def doubt(what):
@@ -406,7 +409,7 @@ def doubt(what):
 SHORT = 78                                                       # so many bytes at the beginning: all the short readings
 def disturbed(where, sure, part):
     """Every single byte of the short readings falsified, and whole pieces: a confirmed installation survives that. On trial at least the stock firmware does, and the clock always starts"""
-    before = with_slot(small, 2) if where == 2 else with_slot(small, 1, MOVED, 1); other = 3 - where; bad, n, seen = [], 0, {}
+    before = with_slot(small, 2) if where == 2 else with_slot(small, 1, MOVED, NEXT + 1); other = 3 - where; bad, n, seen = [], 0, {}
     if sure: before = flipped(flipped(before, SLOT[where] + MARKS, 255), SLOT[where] + MARKS + 1, 255)
     cases = [(f"byte {k}: {name}", [k], how) for k in range(SHORT) for name, how in (("one bit", lambda v, k=k: v ^ 1 << k % 8), ("all bits", lambda v: v ^ 255))]
     cases += [(f"bytes {k} to {k + 11}: {name}", range(k, k + 12), how) for k in range(0, SHORT, 4) for name, how in (("ones", lambda v: 255), ("zeros", lambda v: 0))]
@@ -419,7 +422,7 @@ PARTS = 4
 
 def free_of_stock():
     """None of Xiaomi's code in the small image: longest piece it shares with the stock firmware"""
-    def shared(n): seen = {stock[i:i + n] for i in range(len(stock) - n)}; return [small[i:i + n] for i in range(len(small) - n) if small[i:i + n] in seen and len(set(small[i:i + n])) > 2]
+    def shared(n): seen = {app[i:i + n] for app, *_ in BUILT for i in range(len(app) - n)}; return [small[i:i + n] for i in range(len(small) - n) if small[i:i + n] in seen and len(set(small[i:i + n])) > 2]
     n = max(k for k in range(4, 40) if shared(k)); yield n <= 12, f"small image, {len(small)} bytes: shares at most {n} bytes in a row with the stock firmware ({shared(n)[0].hex()})"
 
 
@@ -437,7 +440,7 @@ def before_us():
     def parts(s): e = sorted(s); a = [x for x in e if x - 1 not in s]; b = [x for x in e if x + 1 not in s]; return ", ".join(f"{BASE + x:08x} to {BASE + y:08x}" for x, y in zip(a, b) if y - x > 200)
     lost = {keep[x] for x in (first | second) & keep.keys()}; yield not lost and len(small) <= len(second), f"   it writes to {parts(first)}, the boot loader to {parts(second)}: note and time of a crash survive{f', NOT {lost}' if lost else ''}"
 
-JOBS = [(loader,), (before_us,), (never_ready,), (complete, "stock firmware, slot 2 empty", full, 290), (complete, "changed firmware, slot 2 in use", full, 290), *((complete, n, small, len(small_package) // 244 + 1) for n in SITUATIONS),
+JOBS = [(loader,), (before_us,), *[(never_ready,)] * (not SECOND), (complete, "stock firmware, slot 2 empty", full, 290), (complete, "changed firmware, slot 2 in use", full, 290), *((complete, n, small, len(small_package) // 244 + 1) for n in SITUATIONS),
         *((lost, n, package, 100) for n in list(SITUATIONS)[:2]), *((lost, n, small_package, k) for n in SITUATIONS for k in (1, 9)), *((refused, n) for n in list(SITUATIONS)[:2]), (protected,), (removing,), (strange,), (narrow, 23, package), (narrow, 100, package), (narrow, 23, small_package),
         (trial, 2), (trial, 1), (later, 2), (later, 1), *((doubt, x) for x in DOUBTS), *((disturbed, n, sure, k) for n in (2, 1) for sure in (True, False) for k in range(PARTS)), (free_of_stock,)]
 def run(i):

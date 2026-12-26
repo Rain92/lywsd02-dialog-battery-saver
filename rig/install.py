@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Put a firmware image into slot 2 of the clock's flash. The stock image in slot 1 stays.
 
-  install.py write IMAGE.bin   install (starts because its number 0 follows the stock 255)
+  install.py write IMAGE.bin   install (starts because its number follows that of the stock image)
   install.py remove            delete slot 2, the stock firmware starts again
 """
 import struct, sys, time, zlib
@@ -11,9 +11,10 @@ from backup import BUF, CHUNK, Target
 SLOT1, SLOT2, SLOT2_END, SECTOR = 0x4000, 0x1F000, 0x36000, 4096
 
 
-def image(code):
-    """64-byte header of the DA14585 loader: signature, valid flag, number, size, CRC-32."""
-    head = struct.pack("<4BII16sI", 0x70, 0x51, 0xAA, 0, len(code), zlib.crc32(code), b"0097\0".ljust(16, b"\xff"), 0x606D5870)
+def image(code, stock):
+    """64-byte header of the DA14585 loader: signature, valid flag, number, size, CRC-32. Version and build time are those of the
+    stock image: the receiver for wireless updates never replaces a program by one that has the same."""
+    head = struct.pack("<4BII", 0x70, 0x51, 0xAA, stock[3] + 1 & 255, len(code), zlib.crc32(code)) + stock[12:32]
     return head + b"\0" + b"\xff" * (63 - len(head)) + code
 
 
@@ -31,8 +32,8 @@ def read(t, addr, n):
 
 
 def main(argv):
-    new = image(open(argv[2], "rb").read()) if argv[1] == "write" else b""
-    if len(new) > SLOT2_END - SLOT2:
+    code = open(argv[2], "rb").read() if argv[1] == "write" else b""
+    if len(code) + 64 > SLOT2_END - SLOT2:
         raise SystemExit("image too large")
     with rig.Supply(None, rig.SWD_MV) as s:
         rig.restart(s); time.sleep(0.5)
@@ -44,6 +45,7 @@ def main(argv):
             stock += read(t, SLOT1 + 64, n)
             if stock[:3] != b"\x70\x51\xaa" or zlib.crc32(stock[64:]) != struct.unpack("<I", stock[8:12])[0]:
                 raise SystemExit("slot 1 has no intact stock image to fall back to: stopping")
+            new = image(code, stock) if code else b""
             t.load("writer")
             size = max(SECTOR, (len(new) + SECTOR - 1) // SECTOR * SECTOR)
             job(t, 1, SLOT2, length=size)

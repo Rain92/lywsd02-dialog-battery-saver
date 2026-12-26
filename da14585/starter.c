@@ -11,7 +11,7 @@
  *
  * Linked by patch.py: .boot runs where the boot loader puts it, the rest where the boot loader itself runs. */
 #include <stdint.h>
-#include "patches.h"        /* from patch.py: STOCK_SIZE, STOCK_CRC, parts[], SLOT_AT, TRIAL_AT, NAME_AT, NOTE_AT, NOTE, VERSION, patches[], careful[] */
+#include "patches.h"        /* from patch.py: NOTE_AT, NOTE, NOTE_BEFORE, VERSION, LARGEST, builds[]: for each build of the stock firmware size, checksum, addresses, changes */
 
 #define R16(a)       (*(volatile uint16_t *)(a))
 #define P0_IN        R16(0x50003000)
@@ -144,7 +144,7 @@ enum { BOOT_ROM = 0, FROM_RAM = 2 };
  * C  the program crashed. Lower 17 bits: PLACE() where it was and where that was called from, upper 4: the time, lower 8 bits
  * S  it was restarted in another way: the time, upper 11 and lower 21 bits. In both cases the last second it counted
  * P  the power was gone
- * F  another firmware in the other slot: size, which of its parts[] (4 kB each) differ, 1 bit for each
+ * F  another firmware in the other slot: size, checksum (its lower 21 bits)
  * D  another display: type
  * W  the flash memory cannot be written */
 struct reason { uint32_t what, a, b; };
@@ -189,6 +189,7 @@ __attribute__((section(".main"), noreturn, used)) void run(void)
 	struct reason why;
 	uint8_t marks[COUNT], type;
 	int on_trial, second, ok;
+	const struct build *b = 0;
 	uint32_t note[3], time = *(volatile uint32_t *)TIME;
 
 	for (int i = 0; i < 3; i++) note[i] = ((volatile uint32_t *)NOTE_AT)[i];
@@ -229,14 +230,15 @@ __attribute__((section(".main"), noreturn, used)) void run(void)
 		read(DISPLAY_TYPE, &type, 1);
 		r.a = type;
 		if (FITS(type)) {
-			read(s.other + 64, RAM, STOCK_SIZE);             /* what counts is the program, not what its header says */
-			WATCHDOG = 255;
-			if (s.stock.valid == 0xAA && crc32(RAM, STOCK_SIZE) == STOCK_CRC)
+			read(s.other + 64, RAM, LARGEST);                /* what counts is the program, not what its header says */
+			for (uint32_t i = 0; s.stock.valid == 0xAA && i < sizeof builds / sizeof *builds; i++) {
+				WATCHDOG = 255;
+				if (crc32(RAM, builds[i].size) == builds[i].crc)
+					b = &builds[i];
+			}
+			if (b)
 				break;
-			r = (struct reason){ 'F', s.stock.size, 0 };
-			for (uint32_t i = 0, at = 0; at < STOCK_SIZE; i++, at += SECTOR)
-				if ((crc32(RAM + at, STOCK_SIZE - at < SECTOR ? STOCK_SIZE - at : SECTOR) & 255) != parts[i])
-					r.b |= 1 << i;
+			r = (struct reason){ 'F', s.stock.size, s.stock.crc };
 		}
 		find(&s);
 		if (tries >= 5)
@@ -263,16 +265,17 @@ __attribute__((section(".main"), noreturn, used)) void run(void)
 		restart(FROM_RAM);                                   /* also when this flash memory cannot be written: the clock must work */
 	}
 
-	apply(patches);
-	*(volatile uint8_t *)SLOT_AT = s.own;                    /* wireless updates replace this program, never the stock firmware */
+	apply(b->patches);
+	*(volatile uint32_t *)NOTE_AT = NOTE_BEFORE;
+	*(volatile uint8_t *)b->slot_at = s.own;                 /* wireless updates replace this program, never the stock firmware */
 	if (on_trial) {
-		*(volatile uint32_t *)TRIAL_AT = s.here + MARKS + CONFIRMED;
-		((uint8_t *)NAME_AT)[1] = 't';
+		*(volatile uint32_t *)b->trial_at = s.here + MARKS + CONFIRMED;
+		((uint8_t *)b->name_at)[1] = 't';
 	}
 	if (second || marks[CAREFUL] != NOT_YET) {
-		apply(careful);
+		apply(b->careful);
 		if (second)
-			tell((uint8_t *)NAME_AT, on_trial ? 't' : 'L', &why);
+			tell((uint8_t *)b->name_at, on_trial ? 't' : 'L', &why);
 	}
 	restart(FROM_RAM);
 }

@@ -22,7 +22,7 @@ The label does not help: the clock this was made for says LYWSD02MMC and still h
 | Chip | Dialog DA14585 | Telink TLSR825x |
 | On sale | from 2019 | from 2022 |
 
-Xiaomi has built in several displays that look the same. The software fits all types that Xiaomi's software 1.1.2_0097 can draw on: **LN**, **A1**, **WF**, **W2** and **W3**. The installation page tells you which one your clock has. LN is thoroughly tested. **The others have only worked in a simulation so far.** On the first real clock with A1, version 13 did not run, and the clock went back to Xiaomi's software by itself. Version 15 is more careful there, and if it does not run either, the clock says why.
+Xiaomi has built in several displays that look the same. The software fits all types that Xiaomi's software 1.1.2_0097 can draw on: **LN**, **A1**, **WF**, **W2** and **W3**. The installation page tells you which one your clock has. LN and A1 run on real clocks and were measured there. **WF, W2 and W3 have only worked in a simulation so far.**
 
 For the newer version there is [software by pvvx](https://pvvx.github.io/LYWSD02MMC/). More about the versions: [lywsd02-atlas](https://github.com/paznip/lywsd02-atlas), [pvvx about the older one](https://pvvx.github.io/LYWSD02/).
 
@@ -46,7 +46,9 @@ Measured with a Nordic Power Profiler Kit II on one clock with the display LN, a
 
 **What does that mean in months?** The clock this was made for ran for about 10 months on two CR2032. With 9.8 instead of 33.3 µA that becomes about 34 months. That is calculated, nobody has tried it for that long yet.
 
-**With the other displays** the first three changes are the same. The display itself goes on with Xiaomi's code for its type: change 4 is missing there, and a full refresh takes two (A1) or three pictures (WF, W2, W3) instead of four. How much current such a clock needs has not been measured yet.
+**With the display A1**, on a second clock: 32.9&nbsp;µA with Xiaomi's software and **8.3&nbsp;µA** with this one. That is about a quarter, or 39 months calculated in the same way.
+
+**With the other displays** the first three changes are the same. The display itself goes on with Xiaomi's code for its type. With A1 the program no longer keeps asking whether the display is ready, two unnecessary waits are gone, and a full refresh takes two pictures instead of four. With WF, W2 and W3 change 4 is missing, and a full refresh takes three pictures. How much current those three need has not been measured.
 
 ### The changes in detail
 
@@ -60,7 +62,7 @@ To make room for the new code, the messages for Xiaomi's developers were removed
 
 ### What else is better
 
-- **Weak batteries** (display LN): Xiaomi's software lets the display stand still when the batteries are down to 2.3 V. The new one works down to 2.1 V, so the clock can use more of what is in them. This is not part of the calculation above.
+- **Weak batteries** (display LN): Xiaomi's software lets the display stand still when the batteries are down to 2.3 V. The new one works down to 2.1 V, so the clock can use more of what is in them. This is not part of the calculation above. (A1 does not have this weakness: at 2.0 V it worked with both.)
 - **Summer time** changes by itself, in time zones that change like Central European Time.
 - **History:** after more than 10 days without batteries, Xiaomi's software erases the history, the settings and the pairing with the app. The new one keeps them.
 
@@ -89,11 +91,11 @@ Everything happens between your browser and the clock, the page sends nothing to
 
 ## How well is it tested?
 
-So far it runs on **one clock** (display LN), installed from **one computer** (Linux). There it was installed, confirmed, removed and interrupted on purpose, and the clock's whole memory was compared every time. Simulated clocks have run for many days, and the changes were tested against Xiaomi's original code in an emulator.
+So far it runs on **two clocks** (displays LN and A1), installed from **one computer** (Linux). There it was installed, confirmed, removed, interrupted and made to hang on purpose, and the clock's whole memory was compared afterwards. Simulated clocks have run for many days, and the changes were tested against Xiaomi's original code in an emulator.
 
-**Did not work yet:** a second clock, with the display A1. It went back to Xiaomi's software by itself, nothing was damaged.
+Xiaomi has built version 1.1.2_0097 more than once. The two builds that are known, from April and September 2021, both work, with A1 on a real clock. On an unknown one the new software does not start: the clock goes back to Xiaomi's software by itself, and the page says why.
 
-**Not tried yet:** the displays WF, W2 and W3 on a real clock, other clocks with LN, Android, Windows, macOS, and Xiaomi's app after the installation. If you try one of them, please [write how it went](https://github.com/Rain92/lywsd02-dialog-battery-saver/issues), also when everything worked. You use it at your own risk.
+**Not tried yet:** the displays WF, W2 and W3 on a real clock, LN with the build from September, Android, Windows, macOS, and Xiaomi's app after the installation. If you try one of them, please [write how it went](https://github.com/Rain92/lywsd02-dialog-battery-saver/issues), also when everything worked. You use it at your own risk.
 
 ## For the curious
 

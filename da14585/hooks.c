@@ -1,4 +1,5 @@
-/* Power-saving hooks for the stock LYWSD02 (DA14585) firmware 1.1.2_0097.
+/* Power-saving hooks for the stock LYWSD02 (DA14585) firmware 1.1.2_0097. All addresses are those of its first build, patch.py
+ * translates them for the second one.
  * Linked by patch.py into space that only held debug texts; runs from retained RAM.
  *
  * Without a phone connected the chip has one job per minute: measure, transmit the new values,
@@ -90,6 +91,7 @@ enum { D_BLINK = 8, D_HOUR = 15, D_MIN = 16, D_SEC = 17, D_FULL = 18, D_BUSY = 2
 #define send_content  FN(void (*)(void *), 0x07FCB3D0)
 #define CONTENT       ((void *)0x07FD4700)
 #define display_reset FN(void (*)(void), 0x07FCB82A)
+#define stock_wait    FN(void (*)(uint32_t), 0x07FCC33E)  /* x 1 ms, awake */
 #define display_power FN(void (*)(void), 0x07FCB8C4)      /* its charge pump on */
 #define SHOWN         ((const uint8_t *)0x07FD472D)       /* the last picture: 17 bytes, 1 = black */
 #define WAVEFORM      ((uint8_t *)0x07FD0146)             /* 5 tables of 15 bytes */
@@ -101,7 +103,7 @@ enum { D_BLINK = 8, D_HOUR = 15, D_MIN = 16, D_SEC = 17, D_FULL = 18, D_BUSY = 2
 #define flash_wake    FN(void (*)(void), 0x07FC1C22)
 #define flash_sleep   FN(void (*)(int), 0x07FC4E12)
 #define flash_bus_off FN(void (*)(void), 0x07FC18C8)
-#define VERSION_MARK  ((volatile uint8_t *)0x07FC3F68)      /* "LL0015", from patch.py; "Lt0015" on trial */
+#define VERSION_MARK  ((volatile uint8_t *)0x07FC3F68)      /* "LL0016", from patch.py; "Lt0016" on trial */
 #define flash_init    FN(void (*)(void), 0x07FC4D0A)
 #define flash_write   FN(int (*)(const void *, uint32_t, uint32_t), 0x07FC1B9C)
 #define stock_pads    FN(void (*)(void), 0x07FCA488)
@@ -133,11 +135,13 @@ static struct {
 #if RTC_STEPS
 	uint8_t rtc_polls;
 #endif
+	uint8_t again;           /* timer for the display A1 */
+	uint8_t a1_takes;        /* how long A1 takes, x 10 ms, learned */
 #if RTC_PPM_X10
 	int32_t rtc_error;       /* of the time chip since the last correction, x 0.1 us */
 #endif
 } s IN(d.state) = { .shown = NOTHING, .step = 1,
-                 .open = 10,
+                 .open = 10, .a1_takes = 69,
                  .refresh = { TICKS(WHITE_FRAMES + BLACK_FRAMES), TICKS(WHITE_FRAMES), TICKS(BLACK_FRAMES) } };
 
 /* Does the flash memory chip have to be sent to sleep? The careful variant of starter.c keeps this at 0. */
@@ -340,8 +344,7 @@ IN(a) void on_flash_wake(void)
 
 /* ------------------------------------------------------------------------ display
  * Clocks were built with several displays, with three drivers in the stock firmware. The one of LN is shortened here, the
- * others stay as they are (A1 from 0x07FCC318; WF, W2 and W3 from 0x07FCB950, with the pins of LN). The difference is the
- * full refresh. LN: shows the stored picture, which can be renewed before. A1: shows the last picture and then the new one.
+ * others stay as they are (A1; WF, W2 and W3, with the pins of LN). The difference is the full refresh. LN: shows the stored picture, which can be renewed before. A1: shows the last picture and then the new one.
  * WF, W2, W3: shows the last picture, so they need an update first, as the stock firmware does it for all of them. */
 
 IN(b) static void draw(void)
@@ -600,12 +603,84 @@ IN(f) void on_crash(const uint32_t *frame)
 	stock_restart();
 }
 
-/* A1: the stock firmware waits for the display without end, so until the watchdog restarts the clock. Here for some seconds. */
+/* ------------------------------------------------------------------------ display A1
+ * An update ends when the display is ready, after about 0.7 s. The first build of the stock firmware switches the charge pump off
+ * after 1.5 s, the second one looks every 30 ms. Each look wakes the chip up, together that costs more than the pump. Here: look
+ * when it was ready the last time, then every 10 ms. A full refresh takes longer, then the looks get rarer. */
+IN(a1) uint8_t a1_first(uint32_t ticks, void (*look)(void))
+{
+	(void)ticks;
+	if (s.polls) {                    /* the last time it was not ready at the first look. Not too much at once: it may have been a full refresh */
+		s.a1_takes += s.polls < 4 ? s.polls : 4;
+		if (s.a1_takes > 200)
+			s.a1_takes = 200;
+	} else if (++s.tries == 4) {      /* now and then: is it faster by now? */
+		s.tries = 0;
+		if (s.a1_takes > 40)
+			s.a1_takes--;
+	}
+	s.polls = 0;
+	return timer_start(s.a1_takes, look);
+}
+IN(a1) uint8_t a1_next(uint32_t ticks, void (*look)(void))
+{
+	(void)ticks;
+	uint32_t n = s.polls;
+
+	if (n < 200)
+		s.polls++;
+	return timer_start(n < 8 ? 1 : n, look);
+}
+
+/* Every update starts with two commands after each of which the stock firmware waits 10 ms, awake. Here only while the display
+ * is busy. The picture follows 100 ms later anyway. */
+IN(a1) void a1_wait(uint32_t ms)
+{
+	if (!s.running)                   /* batteries just inserted */
+		stock_wait(ms);
+	else
+		for (uint32_t n = 14000; DISPLAY_BUSY && n; n--)
+			;
+}
+
+IN(a2) static void a1_again(void);
+#if A1_STEPS
+/* The second build loses a new picture that comes while the display is still busy with the last one (it starts a timer without
+ * a function then). Here the new one waits. A1_SHOW, A1_PICTURE, A1_OFF: from patch.py */
+static void a1_again(void)
+{
+	s.again = 0;
+	((void (*)(const uint8_t *))(A1_SHOW | 1))((const uint8_t *)A1_PICTURE);
+}
+IN(a2) void a1_later(const uint8_t *picture)
+{
+	for (uint32_t i = 0; i < 17; i++)
+		((volatile uint8_t *)A1_PICTURE)[i] = picture[i];
+	if (s.again)
+		timer_cancel(s.again);
+	s.again = timer_start(10, a1_again);
+}
+#else
+/* The first build looks only once. If the display is not ready then, the pump runs until the next update. Here it looks again. */
+static void a1_again(void)
+{
+	s.again = 0;
+	((void (*)(void))(A1_OFF | 1))();
+}
+IN(a2) void a1_later(const char *message)
+{
+	(void)message;
+	if (s.again)
+		timer_cancel(s.again);
+	s.again = a1_next(0, a1_again);
+}
+/* Before a picture the first build waits for the display without end, so until the watchdog restarts the clock. Here for some seconds. */
 IN(f) void a1_ready(void)
 {
 	for (uint32_t n = 3000000; DISPLAY_BUSY && n; n--)
 		WATCHDOG = 200;
 }
+#endif
 
 /* LN: 9 bits to the display, the first says "data". The stock routine needs 0.3 ms for this. */
 IN(epd) void epd_send(uint32_t is_data, uint32_t byte)

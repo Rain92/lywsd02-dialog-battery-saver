@@ -10,7 +10,7 @@ firmware 1.1.2_0097. The clock runs from RAM and goes on when a transfer breaks 
 attempt, the boot loader finds no valid image in slot 2 and starts the stock firmware.
 Xiaomi's receiver takes the older slot, patch.py changes it to always take slot 2. As long as the stock firmware is running,
 that can only go wrong when slot 2 is valid but not started: the receiver would take slot 1. The image therefore carries
-the version and time stamp of the stock firmware, and the receiver refuses to replace an image by the same one.
+the version and build time of the stock firmware in this clock, and the receiver refuses to replace an image by the same one.
 Needs a computer with Bluetooth and `pip install bleak`.
 """
 import asyncio, re, struct, sys, time, zlib
@@ -18,7 +18,7 @@ from bleak import BleakClient, BleakScanner
 from bleak.exc import BleakError
 
 MIBEACON = "0000fe95-0000-1000-8000-00805f9b34fb"
-SOFTWARE, HARDWARE, MAKER = "00002a28-0000-1000-8000-00805f9b34fb", "00002a27-0000-1000-8000-00805f9b34fb", "00002a29-0000-1000-8000-00805f9b34fb"
+SOFTWARE, HARDWARE, MAKER, SERIAL = (f"00002a{x}-0000-1000-8000-00805f9b34fb" for x in ("28", "27", "29", "25"))
 MEM_DEV, GPIO_MAP, PATCH_LEN = "8082caa8-41a6-4021-91c6-56f9b954cc34", "724249f0-5ec3-4b5f-8804-42345af08651", "9d84b9a3-000c-49d8-9183-855b673fda31"
 PATCH_DATA, STATUS = "457871e8-d516-4ca1-9116-57d0b17b9cb2", "5f78df94-798c-46f5-990a-b3eb6a065c88"
 SLOT2, END, RESTART = 0x13000002, 0xFE000000, 0xFD000000            # commands: update slot 2 in the flash memory, ...
@@ -28,7 +28,8 @@ HINT = """ Take its batteries out for 10 seconds and try again.
 If that does not help, slot 2 is damaged: the clock works with the stock firmware, but needs the wires (rig/install.py) for another one."""
 ERRORS = {4: "checksum of the transfer", 5: "length of a block", 6: "writing the flash memory", 7: "block too large", 8: "wrong order", 0x11: "slot", 0x12: "header of the image",
           0x13: "size of the image", 0x14: "header of the flash memory", 0x15: "slot 2 is in use, it would replace the stock firmware." + HINT, 0x16: "reading the flash memory"}
-SIZE, VERSION, TIME = 70556, b"0097", 0x606D5870                    # of the stock firmware
+SIZES, VERSION = (70556, 70472), b"0097"                             # of the stock firmware, which was built twice: in April and in September 2021
+BUILT = (0x606D5870, 0x61458E70)
 STARTER = b"LYWSD02 starter\0"                                       # at the address 16 of patch.py --starter
 
 
@@ -38,12 +39,20 @@ class Refused(Exception):
 
 def package(code):
     """Header for the boot loader, program, checksum. The clock itself adds the number and at last the valid flag."""
-    head = struct.pack("<4BII16sI", 0x70, 0x51, 0xFF, 0, len(code), zlib.crc32(code), (VERSION + b"\0").ljust(16, b"\xff"), TIME)
+    head = struct.pack("<4BII16sI", 0x70, 0x51, 0xFF, 0, len(code), zlib.crc32(code), (VERSION + b"\0").ljust(16, b"\xff"), BUILT[0])
     data = (head + b"\0").ljust(64, b"\xff") + code
     x = 0
     for b in data:
         x ^= b
     return data + bytes([x])
+
+
+def stamped(data, second):
+    """The receiver never replaces a program by one with the same version and build time. With those of the stock firmware that is in this clock, slot 1 is safe."""
+    time, x = struct.pack("<I", BUILT[second]), data[-1]
+    for b in data[28:32] + time:
+        x ^= b
+    return data[:28] + time + data[32:-1] + bytes([x])
 
 
 def said(maker):
@@ -61,7 +70,7 @@ def said(maker):
     a, b = x >> 21, x & 0x1FFFFF
     place = lambda v: f"{(0x7FC0000 if v >> 16 & 1 else 0x7F00000) + (v & 0xFFFF) * 2:08x}"
     return state, version, {"C": f"C crashed at {place(a)}, called from {place(b)}, second {a >> 17 << 4 | b >> 17} of 256", "S": f"S restarted at {a << 21 | b}", "P": "P power was gone",
-                            "F": f"F other firmware, {a} bytes, blocks {b:x} differ", "D": f"D display {a:02x}", "W": "W flash memory cannot be written"}.get(why, why)
+                            "F": f"F other firmware, {a} bytes, checksum & 0x1fffff = {b:x}", "D": f"D display {a:02x}", "W": "W flash memory cannot be written"}.get(why, why)
 
 
 async def talk(device, data, progress, only_start=False):
@@ -82,6 +91,7 @@ async def talk(device, data, progress, only_start=False):
         name = bytes(await c.read_gatt_char(HARDWARE))              # for example F2_LN. Others: W4 W5 W6 A2 A3 A4, on which Xiaomi's program never draws
         if not only_start and name[-2:] not in (b"LN", b"A1", b"WF", b"W2", b"W3"):
             raise Refused(f"the changes are made for the displays LN, A1, WF, W2 and W3, this clock says {name!r}")
+        data = stamped(data, bytes(await c.read_gatt_char(SERIAL))[4:8] == b"0098")      # the second build puts this into the serial number
         await c.start_notify(STATUS, lambda _, x: status.put_nowait(bytes(x)))
         await c.write_gatt_char(MEM_DEV, struct.pack("<I", SLOT2), response=True)
         await expect(STARTED, "start")
@@ -138,8 +148,8 @@ async def main(argv):
     remove = argv[1] == "remove"
     if argv[1] not in ("write", "remove") or len(argv) != (3 if remove else 4):
         raise SystemExit(__doc__)
-    code, address, end, shown = bytes(SIZE) if remove else open(argv[2], "rb").read(), argv[-1].upper(), time.monotonic() + 2700, [0]
-    if len(code) != SIZE and code[16:32] != STARTER:
+    code, address, end, shown = bytes(SIZES[0]) if remove else open(argv[2], "rb").read(), argv[-1].upper(), time.monotonic() + 2700, [0]
+    if len(code) not in SIZES and code[16:32] != STARTER:
         raise SystemExit("this is not an image made by patch.py")
     data = package(code)
 
